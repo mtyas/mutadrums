@@ -149,6 +149,22 @@ All eight channels side by side. Each strip has **EQ / DRV / CMP** insert switch
 
 Both show a live picture of the echo pattern or decay.
 
+## STEPS page: locked patterns
+
+Topo and Chance never stop inventing. When they play something you want to keep, press **1 bar**, **2 bars** or **4 bars** next to CAPTURE LAST. The hits you just heard go into the current pattern (A to D), and **LOCK** turns on so the pattern plays in place of the generators. Press LOCK again to go back to them.
+
+- **Click** an empty step for a hit, or a hit to remove it. **Drag up or down** for its level, or sideways to paint.
+- **Right-click** a hit for ratchets (up to four hits in the step), chance and delay.
+- **STEPS** sets the length of each lane, from 1 to 64. Lanes of different lengths drift against each other.
+- **FOLLOW** shows the bar that is playing.
+- **FILL** makes the generators busier. On a locked pattern it plays them on top. Automate it for the end of a phrase.
+
+Patterns are saved with your project, not with presets, so you can try other kits on the same pattern.
+
+### Drag MIDI
+
+Drag the **DRAG MIDI** tile into your DAW to drop the last bars as a MIDI clip, with each voice on its own note. Click the tile to choose the number of bars or to save a `.mid` file.
+
 ## MIDI
 
 Each voice answers its own MIDI note. The defaults follow General MIDI:

@@ -39,6 +39,8 @@ MutadrumsAudioProcessor::MutadrumsAudioProcessor()
         applyPreset(presetManager_.getCurrentPreset());
         currentPresetName_ = presetManager_.getCurrentPreset().name;
     }
+    // JUCE allocates the first time each parameter reports a change. Get that done here, not on the audio thread.
+    for (auto* p : getParameters()) p->sendValueChangedMessageToListeners(p->getValue());
     undoManager_.clearUndoHistory();
 }
 
@@ -64,6 +66,7 @@ void MutadrumsAudioProcessor::cacheParameterPointers() {
     pGX_ = P(ID::gridsX); pGY_ = P(ID::gridsY); pGChaos_ = P(ID::gridsChaos);
     pGDens_ = { P(ID::gridsDensBD), P(ID::gridsDensSD), P(ID::gridsDensHH) };
     pGLen_ = { P(ID::gridsLenBD), P(ID::gridsLenSD), P(ID::gridsLenHH) };
+    pPatLock_ = P(ID::patLock); pPatSlot_ = P(ID::patSlot); pFill_ = P(ID::fill);
     pGMode_ = P(ID::gridsMode); pGSwing_ = P(ID::gridsSwing);
     pMRate_ = P(ID::marblesRate); pMJitter_ = P(ID::marblesJitter); pMBias_ = P(ID::marblesBias);
     pMDejaVu_ = P(ID::marblesDejaVu); pMLength_ = P(ID::marblesLength); pMModel_ = P(ID::marblesModel);
@@ -354,6 +357,8 @@ void MutadrumsAudioProcessor::prepareToPlay(double sampleRate, int) {
     masterGain_ = masterTarget_;
     wasRunning_ = false;
     expectedHostPos_ = -1.0;
+    hits_.ensureSize(65536);
+    clearPendingHits();
 }
 
 void MutadrumsAudioProcessor::releaseResources() {
@@ -390,6 +395,10 @@ void MutadrumsAudioProcessor::triggerVoice(int v, float velocity) {
     ctx.lfo = lfo_;
     ctx.barPos = static_cast<float>(grids_.getCurrentStep() % 16) / 16.0f;
 
+    const auto level = static_cast<juce::uint8>(juce::jlimit(1, 127, juce::roundToInt(velocity * 127.0f)));
+    hits_.addEvent(juce::MidiMessage::noteOn(1, v, level), currentSample_);
+    hits_.addEvent(juce::MidiMessage::noteOff(1, v), currentSample_ + 1);
+
     auto& voice = voices_[static_cast<size_t>(v)];
     voice.trigger(velocity, ctx);
     voiceHitCount[static_cast<size_t>(v)].fetch_add(1);
@@ -397,12 +406,121 @@ void MutadrumsAudioProcessor::triggerVoice(int v, float velocity) {
         voiceMod[static_cast<size_t>(v)][static_cast<size_t>(d)].store(voice.getModOffset(d));
 }
 
+void MutadrumsAudioProcessor::fireLockedStep(long long absStep) {
+    lockedStep.store(static_cast<int>(absStep % 1000000));
+    const int slot = getPatternSlot();
+    const double swingDelay = static_cast<double>(swing_) * 0.5;
+    const bool odd = (absStep & 1) != 0;
+    const double start = static_cast<double>(absStep) + (odd ? swingDelay : 0.0);
+    for (int v = 0; v < kVoices; ++v) {
+        const int step = static_cast<int>(std::max(0LL, absStep) % patterns_.getLength(slot, v));
+        const auto c = patterns_.get(slot, v, step);
+        if (c.velocity == 0) continue;
+        rng_ = rng_ * 1664525u + 1013904223u;
+        if (static_cast<int>((rng_ >> 8) % 100u) >= c.chance) continue;
+        const double delay = c.delay / 128.0;
+        const double room = (odd ? 1.0 - swingDelay : 1.0 + swingDelay) - delay;
+        auto& hit = pendingHits_[static_cast<size_t>(v)];
+        hit = { start + delay, room / c.ratchet, c.ratchet, static_cast<float>(c.velocity) / 127.0f };
+        nextPendingHit_ = std::min(nextPendingHit_, hit.time);
+    }
+}
+
+void MutadrumsAudioProcessor::firePendingHits() {
+    nextPendingHit_ = kNever;
+    for (int v = 0; v < kVoices; ++v) {
+        auto& hit = pendingHits_[static_cast<size_t>(v)];
+        if (hit.left > 0 && clockPos_ >= hit.time) {
+            triggerVoice(v, hit.velocity);
+            hit.time += hit.interval;
+            --hit.left;
+        }
+        if (hit.left > 0) nextPendingHit_ = std::min(nextPendingHit_, hit.time);
+    }
+}
+
+void MutadrumsAudioProcessor::clearPendingHits() {
+    for (auto& hit : pendingHits_) hit.left = 0;
+    nextPendingHit_ = kNever;
+}
+
+bool MutadrumsAudioProcessor::captureToPattern(int bars) {
+    const auto clip = capture_.getLastBars(bars);
+    if (clip.numNotes == 0) return false;
+
+    const int slot = getPatternSlot();
+    const auto before = patterns_.toText(slot);
+    patterns_.clear(slot);
+    for (int v = 0; v < kVoices; ++v) patterns_.setLength(slot, v, bars * 16);
+
+    const double swingDelay = static_cast<double>(pGSwing_->load()) * 0.5;
+    for (const auto* e : clip.sequence) {
+        if (!e->message.isNoteOn() || e->message.getNoteNumber() >= kVoices) continue;
+        const int v = e->message.getNoteNumber();
+        const double position = e->message.getTimeStamp() * 4.0 + 0.001;
+        int step = static_cast<int>(position);
+        double late = position - step - 0.001 - ((step & 1) != 0 ? swingDelay : 0.0);
+        if (late > 0.75) { ++step; late = 0.0; } // played by hand, a little early
+        if (step >= bars * 16) step = 0;
+        auto c = patterns_.get(slot, v, step);
+        if (c.velocity > 0) c.ratchet = juce::jmin(4, c.ratchet + 1);
+        else c.delay = late > 0.02 ? juce::jlimit(0, 127, juce::roundToInt(late * 128.0)) : 0;
+        c.velocity = juce::jmax(c.velocity, static_cast<int>(e->message.getVelocity()));
+        patterns_.set(slot, v, step, c);
+    }
+    setParam(Params::ID::patLock, 1.0f);
+    patternEdited(slot, before);
+    return true;
+}
+
+namespace {
+struct PatternEdit : public juce::UndoableAction {
+    PatternEdit(StepPatterns& p, int s, juce::String b, juce::String a) : patterns(p), slot(s), before(std::move(b)), after(std::move(a)) {}
+    bool perform() override { patterns.fromText(slot, after); return true; }
+    bool undo() override { patterns.fromText(slot, before); return true; }
+    int getSizeInUnits() override { return before.length() + after.length(); }
+    StepPatterns& patterns;
+    const int slot;
+    const juce::String before, after;
+};
+}
+
+void MutadrumsAudioProcessor::patternEdited(int slot, const juce::String& before) {
+    const auto after = patterns_.toText(slot);
+    if (after == before) return;
+    undoManager_.beginNewTransaction("Edit pattern");
+    undoManager_.perform(new PatternEdit(patterns_, slot, before, after));
+    updateHostDisplay(ChangeDetails().withNonParameterStateChanged(true));
+}
+
+MidiCapture::Clip MutadrumsAudioProcessor::getMidiClip(int bars) const {
+    auto clip = capture_.getLastBars(bars);
+    juce::MidiMessageSequence notes;
+    std::array<double, 128> nextStart;
+    nextStart.fill(clip.lengthInBeats);
+    for (int i = clip.sequence.getNumEvents(); --i >= 0;) {
+        const auto& m = clip.sequence.getEventPointer(i)->message;
+        if (!m.isNoteOn() || m.getNoteNumber() >= kVoices) continue;
+        const int note = midiNote_[static_cast<size_t>(m.getNoteNumber())];
+        const double start = m.getTimeStamp();
+        auto& next = nextStart[static_cast<size_t>(note & 127)];
+        const double end = std::max(start + 0.01, std::min(start + 0.25, next));
+        next = start;
+        notes.addEvent(juce::MidiMessage::noteOn(10, note, m.getVelocity()), start);
+        notes.addEvent(juce::MidiMessage::noteOff(10, note), end);
+    }
+    notes.sort();
+    notes.updateMatchedPairs();
+    clip.sequence = notes;
+    return clip;
+}
+
 void MutadrumsAudioProcessor::fireGridsStep(long long absStep) {
     const float x1 = marbles_.getVoltage(0), x2 = marbles_.getVoltage(1), x3 = marbles_.getVoltage(2);
     const float modX = pModGX_->load() * (x1 - 0.5f) * 2.0f;
     const float modY = pModGY_->load() * (x2 - 0.5f) * 2.0f;
-    const float modChaos = pModGChaos_->load() * (x3 - 0.5f) * 2.0f;
-    const float modDens = pModGDens_->load() * (marbles_.getGate(0) ? 0.35f : -0.15f);
+    const float modChaos = pModGChaos_->load() * (x3 - 0.5f) * 2.0f + (fill_ ? 0.3f : 0.0f);
+    const float modDens = pModGDens_->load() * (marbles_.getGate(0) ? 0.35f : -0.15f) + (fill_ ? 0.35f : 0.0f);
 
     grids_.evaluateAt(absStep, modX, modY, modChaos, modDens);
     currentStep.store(grids_.getCurrentStep());
@@ -411,6 +529,8 @@ void MutadrumsAudioProcessor::fireGridsStep(long long absStep) {
 
     for (int k = 0; k < 3; ++k)
         if (grids_.isTriggered(k)) gridsHitCount[static_cast<size_t>(k)].fetch_add(1);
+
+    if (locked_ && !fill_) return; // a fill plays on top of the locked pattern
 
     for (int v = 0; v < kVoices; ++v) {
         const int src = trigSource_[static_cast<size_t>(v)];
@@ -428,6 +548,7 @@ void MutadrumsAudioProcessor::fireMarblesStep(long long absStep) {
         marblesX[static_cast<size_t>(k)].store(marbles_.getVoltage(k));
         if (marbles_.getGate(k)) marblesHitCount[static_cast<size_t>(k)].fetch_add(1);
     }
+    if (locked_) return;
     for (int v = 0; v < kVoices; ++v) {
         const int src = trigSource_[static_cast<size_t>(v)];
         if (src >= TRIG_MARBLES_T1 && src <= TRIG_MARBLES_T3) {
@@ -495,6 +616,7 @@ void MutadrumsAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
                 nextGridsStep_ = static_cast<long long>(std::ceil(clockPos_ - 1.0e-6));
                 nextMarblesStep_ = static_cast<long long>(std::ceil(clockPos_ * marblesRate_ - 1.0e-6));
                 marblesJitterDelay_ = 0.0;
+                clearPendingHits();
             } else {
                 clockPos_ = hostPos; // follow the host exactly, no drift
             }
@@ -503,9 +625,17 @@ void MutadrumsAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
             nextGridsStep_ = 0;
             nextMarblesStep_ = 0;
             marblesJitterDelay_ = 0.0;
+            clearPendingHits();
         }
     }
     wasRunning_ = running;
+    if (!running) clearPendingHits();
+    locked_ = isLocked();
+    if (!locked_) clearPendingHits();
+    fill_ = pFill_->load() > 0.5f;
+    const double blockStart = clockPos_;
+    hits_.clear();
+    currentSample_ = 0;
     clockRunning.store(running);
 
     // LFO (per block is plenty: it is sampled per hit)
@@ -543,6 +673,7 @@ void MutadrumsAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
     const auto midiEnd = midiMessages.cend();
 
     for (int n = 0; n < numSamples; ++n) {
+        currentSample_ = n;
         // ---- Sample-accurate MIDI
         while (midiIt != midiEnd && (*midiIt).samplePosition <= n) {
             const auto msg = (*midiIt).getMessage();
@@ -561,8 +692,10 @@ void MutadrumsAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
                 const double swingDelay = (nextGridsStep_ & 1) ? static_cast<double>(swing_) * 0.5 : 0.0;
                 if (clockPos_ < static_cast<double>(nextGridsStep_) + swingDelay) break;
                 fireGridsStep(nextGridsStep_);
+                if (locked_) fireLockedStep(nextGridsStep_);
                 ++nextGridsStep_;
             }
+            if (clockPos_ >= nextPendingHit_) firePendingHits();
             // Marbles (own rate, with humanising jitter)
             const double mPos = clockPos_ * marblesRate_;
             for (int guard = 0; guard < 4; ++guard) {
@@ -618,6 +751,7 @@ void MutadrumsAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
     }
 
     if (running && hostSync && hasPpq) expectedHostPos_ = clockPos_;
+    capture_.record(hits_, numSamples, sampleRate_, bpm_, 4.0, running, blockStart * 0.25);
 
     for (int v = 0; v < kVoices; ++v) {
         channelPeaks_[static_cast<size_t>(v)].store(channels_[static_cast<size_t>(v)].getPeakLevel());
@@ -639,12 +773,16 @@ juce::AudioProcessorEditor* MutadrumsAudioProcessor::createEditor() {
 // =====================================================================================
 //  State
 // =====================================================================================
+static juce::Identifier patternProperty(int slot) { return "pattern" + juce::String(slot + 1); }
+
 void MutadrumsAudioProcessor::getStateInformation(juce::MemoryBlock& destData) {
     auto state = apvts_.copyState();
     state.setProperty("presetName", currentPresetName_, nullptr);
     state.setProperty("presetIndex", presetManager_.getCurrentPresetIndex(), nullptr);
     state.setProperty("selectedVoice", selectedVoice.load(), nullptr);
     state.setProperty("stateVersion", 2, nullptr);
+    for (int i = 0; i < StepPatterns::kPatterns; ++i)
+        state.setProperty(patternProperty(i), patterns_.toText(i), nullptr);
     if (auto xml = state.createXml()) copyXmlToBinary(*xml, destData);
 }
 
@@ -655,6 +793,8 @@ void MutadrumsAudioProcessor::setStateInformation(const void* data, int sizeInBy
             currentPresetName_ = tree.getProperty("presetName", "Init").toString();
             presetManager_.selectPreset(static_cast<int>(tree.getProperty("presetIndex", 0)));
             selectedVoice.store(juce::jlimit(0, kVoices - 1, static_cast<int>(tree.getProperty("selectedVoice", 0))));
+            for (int i = 0; i < StepPatterns::kPatterns; ++i)
+                patterns_.fromText(i, tree.getProperty(patternProperty(i)).toString());
             apvts_.replaceState(tree);
             return;
         }

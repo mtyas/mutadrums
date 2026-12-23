@@ -49,6 +49,8 @@ target_sources(Mutadrums PRIVATE
     src/dsp/ChannelStrip.h
     src/dsp/FxDelay.h
     src/dsp/FxReverb.h
+    src/dsp/MidiCapture.h
+    src/dsp/StepPatterns.h
     src/presets/FactoryPresets.h
     src/presets/PresetManager.h
     src/ui/Theme.h
@@ -59,6 +61,7 @@ target_sources(Mutadrums PRIVATE
     src/ui/VoicePage.h
     src/ui/MixerPage.h
     src/ui/FxPage.h
+    src/ui/StepPage.h
     src/ui/PresetBrowser.h
     src/ui/AboutPage.h
 )
@@ -84,6 +87,15 @@ target_link_libraries(Mutadrums PRIVATE
     juce::juce_graphics
     juce::juce_core
 )
+
+# Unit tests: cmake -DMUTADRUMS_BUILD_TESTS=ON, then run MutadrumsTests
+option(MUTADRUMS_BUILD_TESTS "Build the tests" OFF)
+if(MUTADRUMS_BUILD_TESTS)
+    add_executable(MutadrumsTests tests/MutadrumsTests.cpp)
+    target_include_directories(MutadrumsTests PRIVATE $<TARGET_PROPERTY:Mutadrums,INCLUDE_DIRECTORIES>)
+    target_compile_definitions(MutadrumsTests PRIVATE $<TARGET_PROPERTY:Mutadrums,COMPILE_DEFINITIONS>)
+    target_link_libraries(MutadrumsTests PRIVATE Mutadrums)
+endif()
 
 # Build CLAP target alongside VST3 and Standalone
 clap_juce_extensions_plugin(TARGET Mutadrums

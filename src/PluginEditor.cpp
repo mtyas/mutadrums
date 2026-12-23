@@ -14,14 +14,16 @@ namespace Mutadrums {
 //  MainView
 // =====================================================================================
 MainView::MainView(MutadrumsAudioProcessor& p)
-    : proc_(p), header_(p), pattern_(p), pads_(p), voicePage_(p), mixerPage_(p), fxPage_(p), browser_(p) {
+    : proc_(p), header_(p), pattern_(p), pads_(p),
+      dragTile_("Mutadrums", [&p](int bars) { return p.getMidiClip(bars); }),
+      voicePage_(p), mixerPage_(p), fxPage_(p), stepPage_(p), browser_(p) {
     setWantsKeyboardFocus(true);
 
-    for (auto* c : std::initializer_list<juce::Component*>{ &header_, &pattern_, &pads_, &voicePage_, &mixerPage_, &fxPage_ })
+    for (auto* c : std::initializer_list<juce::Component*>{ &header_, &pattern_, &pads_, &voicePage_, &mixerPage_, &fxPage_, &stepPage_, &lock_, &fill_, &dragTile_ })
         addAndMakeVisible(c);
 
     int i = 0;
-    for (auto* t : { &tabVoice_, &tabMixer_, &tabFx_ }) {
+    for (auto* t : { &tabVoice_, &tabMixer_, &tabFx_, &tabSteps_ }) {
         addAndMakeVisible(t);
         t->setRadioGroupId(4711);
         t->setClickingTogglesState(false);
@@ -31,6 +33,12 @@ MainView::MainView(MutadrumsAudioProcessor& p)
     tabVoice_.setTooltip("Sound, modulation and channel processing of the selected voice");
     tabMixer_.setTooltip("All 8 channels, effect returns and master");
     tabFx_.setTooltip("Delay and reverb");
+    tabSteps_.setTooltip("Keep what the generators play and edit it step by step");
+    lock_.attach(p.getAPVTS(), Params::ID::patLock, nullptr);
+    lock_.setTooltip("On: play the pattern on the STEPS page in place of Topo and Chance");
+    fill_.attach(p.getAPVTS(), Params::ID::fill, nullptr);
+    fill_.setTooltip("Busier while it is on. Automate it for fills at the end of a phrase.");
+    dragTile_.setColours(Theme::well, Theme::accent);
 
     pads_.onSelect = [this](int v) { selectVoice(v); };
     mixerPage_.onSelect = [this](int v) { selectVoice(v); };
@@ -64,6 +72,8 @@ void MainView::setPage(int page) {
     voicePage_.setVisible(page == 0);
     mixerPage_.setVisible(page == 1);
     fxPage_.setVisible(page == 2);
+    tabSteps_.setToggleState(page == 3, juce::dontSendNotification);
+    stepPage_.setVisible(page == 3);
 }
 
 void MainView::refresh() {
@@ -73,6 +83,7 @@ void MainView::refresh() {
     if (voicePage_.isVisible()) voicePage_.refresh();
     if (mixerPage_.isVisible()) mixerPage_.refresh();
     if (fxPage_.isVisible()) fxPage_.refresh();
+    if (stepPage_.isVisible()) stepPage_.refresh();
 }
 
 bool MainView::keyPressed(const juce::KeyPress& key) {
@@ -106,16 +117,24 @@ void MainView::resized() {
     pads_.setBounds(r.removeFromTop(104));
     r.removeFromTop(8);
     auto tabs = r.removeFromTop(28);
-    const int tw = 120;
+    const int tw = 96;
     tabVoice_.setBounds(tabs.removeFromLeft(tw));
     tabs.removeFromLeft(6);
     tabMixer_.setBounds(tabs.removeFromLeft(tw));
     tabs.removeFromLeft(6);
     tabFx_.setBounds(tabs.removeFromLeft(tw));
+    tabs.removeFromLeft(6);
+    tabSteps_.setBounds(tabs.removeFromLeft(tw));
+    dragTile_.setBounds(tabs.removeFromRight(170));
+    tabs.removeFromRight(8);
+    fill_.setBounds(tabs.removeFromRight(60));
+    tabs.removeFromRight(6);
+    lock_.setBounds(tabs.removeFromRight(70));
     r.removeFromTop(8);
     voicePage_.setBounds(r);
     mixerPage_.setBounds(r);
     fxPage_.setBounds(r);
+    stepPage_.setBounds(r);
 }
 
 // =====================================================================================

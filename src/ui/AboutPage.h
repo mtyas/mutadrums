@@ -108,6 +108,11 @@ private:
                 "4x the 16th-note clock, Jitter humanises the timing, Bias leans the coin tosses, and Deja Vu with Loop "
                 "Length makes the randomness repeat. Model picks Coin Toss, Polyrhythm or Drums behaviour. The "
                 "\"Chance modulates Topo\" knobs let X1/X2/X3/t1 move the Topo map, chaos and density.");
+            add("Steps - keep and edit a pattern",
+                "On the STEPS page, Capture Last keeps the bars you just heard as a pattern and turns LOCK on, so it plays "
+                "in place of Topo and Chance. Click steps to add or remove hits, drag up or down for level, and right-click "
+                "for ratchets, chance and delay. FILL makes things busier while it is on. Drag the DRAG MIDI tile into "
+                "your DAW to use the last bars as a MIDI clip.");
             add("Voices and engines",
                 "Each of the 8 voices runs one of 12 engines: 808 and 909-style kicks and snares, closed and open hats, "
                 "a modal resonator (woodblock to tom to bell), a clap, a pulse kick, a resonant snare, a metal cymbal and an additive bell. "

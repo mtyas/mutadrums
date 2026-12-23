@@ -17,6 +17,7 @@
 #include "ui/VoicePage.h"
 #include "ui/MixerPage.h"
 #include "ui/FxPage.h"
+#include "ui/StepPage.h"
 #include "ui/PresetBrowser.h"
 #include "ui/AboutPage.h"
 
@@ -42,10 +43,13 @@ private:
     HeaderBar header_;
     PatternPanel pattern_;
     VoicePads pads_;
-    juce::TextButton tabVoice_{ "VOICE" }, tabMixer_{ "MIXER" }, tabFx_{ "EFFECTS" };
+    juce::TextButton tabVoice_{ "VOICE" }, tabMixer_{ "MIXER" }, tabFx_{ "EFFECTS" }, tabSteps_{ "STEPS" };
+    ToggleChip lock_{ "LOCK" }, fill_{ "FILL", Theme::mod };
+    MidiDragTile dragTile_;
     VoicePage voicePage_;
     MixerPage mixerPage_;
     FxPage fxPage_;
+    StepPage stepPage_;
     PresetBrowser browser_;
     AboutPage about_;
     int page_{ 0 };

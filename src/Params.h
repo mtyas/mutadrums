@@ -34,6 +34,9 @@ namespace ID {
     inline const juce::String gridsDensSD  { "gridsDensSD" };
     inline const juce::String gridsDensHH  { "gridsDensHH" };
     inline const juce::String gridsMode    { "gridsMode" };
+    inline const juce::String patLock      { "patLock" };
+    inline const juce::String patSlot      { "patSlot" };
+    inline const juce::String fill         { "fill" };
     inline const juce::String gridsSwing   { "gridsSwing" };
     inline const juce::String gridsLenBD   { "gridsLenBD" };
     inline const juce::String gridsLenSD   { "gridsLenSD" };
@@ -231,6 +234,15 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout() {
         g->addChild(fl(ID::modGridsY, "X2 > Map Y", Range(-1, 1), 0.0f, bipolarPctText));
         g->addChild(fl(ID::modGridsChaos, "X3 > Chaos", Range(-1, 1), 0.0f, bipolarPctText));
         g->addChild(fl(ID::modGridsDens, "t1 > Density", Range(-1, 1), 0.0f, bipolarPctText));
+        layout.add(std::move(g));
+    }
+
+    // ---- Locked patterns
+    {
+        auto g = std::make_unique<juce::AudioProcessorParameterGroup>("patterns", "Patterns", " | ");
+        g->addChild(toggle(ID::patLock, "Pattern Lock", false));
+        g->addChild(std::make_unique<APC>(juce::ParameterID{ ID::patSlot, 1 }, "Pattern", juce::StringArray{ "A", "B", "C", "D" }, 0));
+        g->addChild(toggle(ID::fill, "Fill", false));
         layout.add(std::move(g));
     }
 
