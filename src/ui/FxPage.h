@@ -115,7 +115,7 @@ private:
 
 class FxPage : public juce::Component {
 public:
-    explicit FxPage(MutadrumsAudioProcessor& p) : delayViz_(p), reverbViz_(p) {
+    explicit FxPage(MutadrumsAudioProcessor& p) : proc_(p), delayViz_(p), reverbViz_(p) {
         auto& s = p.getAPVTS();
         auto* um = &p.getUndoManager();
         using namespace Params;
@@ -143,6 +143,23 @@ public:
         knob(width_, ID::revWidth, rc, "Stereo width of the reverb");
         knob(rRet_, ID::revReturn, rc, "Reverb return level");
 
+        const auto mc = Theme::accent;
+        knob(glue_, ID::busGlue, mc, "Glue: gentle compression of the whole kit, with make-up gain");
+        knob(drive_, ID::busDrive, mc, "Saturation of the whole kit. Peaks get rounder, quiet parts come forward.");
+        knob(duck_, ID::duck, mc, "How far each hit of the Duck By channel pushes the other channels and the effects down");
+        knob(duckRel_, ID::duckRelease, mc, "How long the others take to come back");
+        duckBy_.attach(s, ID::duckBy, um);
+        duckBy_.combo.setTooltip("The channel that pushes the others down, usually the kick. It works even while that channel is muted.");
+        knob(morph_, ID::morph, Theme::mod, "Moves every knob's sound from where it is (0%) to the target (100%). Automate it for builds and changes.\n"
+                                            "Engines, triggers, notes and switches don't morph.");
+        set_.setTooltip("Remember the knobs as they are now as the morph target. Then change the sound and turn Morph.");
+        swap_.setTooltip("Exchange the knobs and the target");
+        clear_.setTooltip("Forget the target");
+        set_.onClick = [this] { proc_.captureMorphTarget(); };
+        swap_.onClick = [this] { proc_.swapMorphTarget(); };
+        clear_.onClick = [this] { proc_.clearMorphTarget(); };
+        for (auto* c : std::initializer_list<juce::Component*>{ &duckBy_, &set_, &swap_, &clear_ }) addAndMakeVisible(c);
+
         for (auto* c : std::initializer_list<juce::Component*>{ &sync_, &div_, &delayViz_, &reverbViz_ }) addAndMakeVisible(c);
 
         syncWatch_ = std::make_unique<juce::ParameterAttachment>(*s.getParameter(ID::dlySync), [this](float v) {
@@ -154,12 +171,23 @@ public:
     }
 
     void refresh() {
+        const bool target = proc_.hasMorphTarget();
+        swap_.setEnabled(target);
+        clear_.setEnabled(target);
+        morph_.setAlpha(target ? 1.0f : 0.45f);
+        if (const float gr = proc_.getMasterGR(); std::abs(gr - gr_) > 0.05f) { gr_ = gr; repaint(grArea_); }
         if (++frame_ % 3 == 0) { delayViz_.repaint(); reverbViz_.repaint(); }
     }
 
     void paint(juce::Graphics& g) override {
         Theme::panelBox(g, dlyArea_.toFloat(), "Delay  -  send A", Theme::marblesT(0));
         Theme::panelBox(g, revArea_.toFloat(), "Reverb  -  send B", Theme::marblesT(1));
+        Theme::panelBox(g, busArea_.toFloat(), "Master");
+        g.setColour(Theme::textDim);
+        g.setFont(Theme::font(10.0f, true));
+        g.drawText("GR " + juce::String(gr_ < 0.05f ? 0.0f : -gr_, 1) + " dB", grArea_, juce::Justification::centredRight);
+        g.setColour(Theme::outline);
+        g.drawHorizontalLine(set_.getY() - 14, static_cast<float>(busArea_.getX() + 12), static_cast<float>(busArea_.getRight() - 12));
         g.setColour(Theme::textFaint);
         g.setFont(Theme::font(11.5f));
         g.drawFittedText("Send voices to the effects with the Delay / Reverb knobs on the Voice or Mixer page.",
@@ -170,9 +198,31 @@ public:
         auto r = getLocalBounds();
         hintArea_ = r.removeFromBottom(26);
         r.removeFromBottom(6);
+        busArea_ = r.removeFromRight(210);
+        r.removeFromRight(10);
         dlyArea_ = r.removeFromLeft((r.getWidth() - 10) / 2);
         r.removeFromLeft(10);
         revArea_ = r;
+
+        {
+            auto a = busArea_.reduced(12, 0);
+            grArea_ = a.removeFromTop(34).removeFromRight(90);
+            const int w = a.getWidth() / 2;
+            auto row = a.removeFromTop(98);
+            glue_.setBounds(row.removeFromLeft(w));
+            drive_.setBounds(row);
+            a.removeFromTop(4);
+            row = a.removeFromTop(98);
+            duck_.setBounds(row.removeFromLeft(w));
+            duckRel_.setBounds(row);
+            a.removeFromTop(4);
+            duckBy_.setBounds(a.removeFromTop(44));
+            a.removeFromTop(26);
+            row = a.removeFromTop(98);
+            auto buttons = row.removeFromRight(w).withSizeKeepingCentre(w, 84);
+            for (auto* b : { &set_, &swap_, &clear_ }) b->setBounds(buttons.removeFromTop(28).reduced(0, 2));
+            morph_.setBounds(row);
+        }
 
         {
             auto a = dlyArea_.reduced(12, 0);
@@ -211,7 +261,12 @@ public:
     }
 
 private:
-    juce::Rectangle<int> dlyArea_, revArea_, hintArea_;
+    MutadrumsAudioProcessor& proc_;
+    juce::Rectangle<int> dlyArea_, revArea_, busArea_, grArea_, hintArea_;
+    Knob glue_{ "Glue" }, drive_{ "Drive" }, duck_{ "Duck" }, duckRel_{ "Release" }, morph_{ "Morph" };
+    ChoiceBox duckBy_{ "Duck by" };
+    juce::TextButton set_{ "Set target" }, swap_{ "Swap" }, clear_{ "Clear" };
+    float gr_{ 0.0f };
     ToggleChip sync_{ "SYNC", Theme::marblesT(0) };
     ChoiceBox div_{ "Division" };
     Knob time_{ "Time" }, fb_{ "Feedback" }, tone_{ "Tone" }, ping_{ "Ping-Pong" }, tape_{ "Tape" }, dRet_{ "Return" };

@@ -32,7 +32,7 @@ MainView::MainView(MutadrumsAudioProcessor& p)
     }
     tabVoice_.setTooltip("Sound, modulation and channel processing of the selected voice");
     tabMixer_.setTooltip("All 8 channels, effect returns and master");
-    tabFx_.setTooltip("Delay and reverb");
+    tabFx_.setTooltip("Delay, reverb, master and morph");
     tabSteps_.setTooltip("Keep what the generators play and edit it step by step");
     lock_.attach(p.getAPVTS(), Params::ID::patLock, nullptr);
     lock_.setTooltip("On: play the pattern on the STEPS page in place of Topo and Chance");

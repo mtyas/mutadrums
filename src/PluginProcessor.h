@@ -7,9 +7,11 @@
 // License, or (at your option) any later version. See the LICENSE file for details.
 
 #pragma once
+#include <juce_audio_formats/juce_audio_formats.h>
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <array>
 #include <atomic>
+#include <deque>
 #include "Params.h"
 #include "dsp/GridsSequencer.h"
 #include "dsp/MarblesSequencer.h"
@@ -17,6 +19,7 @@
 #include "dsp/ChannelStrip.h"
 #include "dsp/FxDelay.h"
 #include "dsp/FxReverb.h"
+#include "dsp/MasterBus.h"
 #include "dsp/MidiCapture.h"
 #include "dsp/StepPatterns.h"
 #include "presets/PresetManager.h"
@@ -75,6 +78,27 @@ public:
     // The last bars as MIDI, with each voice on its own note
     MidiCapture::Clip getMidiClip(int bars) const;
 
+    // ---- Samples (message thread). A voice plays its sample in place of its engine.
+    static constexpr double kMaxSampleSeconds = 20.0;
+    static bool canLoad(const juce::File& file);
+    bool loadSample(int voice, const juce::File& file); // false if the file can't be read
+    juce::String getSampleName(int voice) const;
+    bool isPlayingSample(int voice) const { return vp_[static_cast<size_t>(voice)].sample->load() > 0.5f && getSample(voice) != nullptr; }
+    // What the voice sounds like, for labels: the sample's name or the engine's
+    juce::String getVoiceName(int voice, bool shortName) const {
+        if (isPlayingSample(voice)) return getSampleName(voice);
+        const auto& info = getEngineInfo(static_cast<int>(vp_[static_cast<size_t>(voice)].engine->load()));
+        return shortName ? info.shortName : info.name;
+    }
+
+    // ---- Morph (message thread): the knobs are one end, the target is the other
+    void captureMorphTarget();
+    void clearMorphTarget();
+    void swapMorphTarget(); // the target becomes the knobs and the other way round
+    bool hasMorphTarget() const { return hasMorphTarget_.load(); }
+    juce::String getMorphTarget() const;
+    void setMorphTarget(const juce::String& text);
+
     // ---- GUI -> audio
     void triggerVoiceManual(int voiceIndex);
     std::atomic<int> selectedVoice{ 0 };
@@ -99,6 +123,7 @@ public:
     float getChannelGR(int ch) const { return channelGRs_[static_cast<size_t>(ch % kVoices)].load(); }
     float getMasterPeakL() const { return masterPeakL_.load(); }
     float getMasterPeakR() const { return masterPeakR_.load(); }
+    float getMasterGR() const { return masterGR_.load(); }
     float getReturnPeak(int which) const { return which == 0 ? dlyPeak_.load() : revPeak_.load(); }
 
 private:
@@ -112,6 +137,7 @@ private:
         std::atomic<float>* drvOn{}; std::atomic<float>* drive{}; std::atomic<float>* drvTone{}; std::atomic<float>* drvTrim{}; std::atomic<float>* drvMode{};
         std::atomic<float>* cmpOn{}; std::atomic<float>* cmpThr{}; std::atomic<float>* cmpRat{}; std::atomic<float>* cmpAtk{};
         std::atomic<float>* cmpRel{}; std::atomic<float>* cmpMak{};
+        std::atomic<float>* sample{}; std::atomic<float>* flam{};
         std::array<std::atomic<float>*, kNumModSlots> modSrc{}, modDst{}, modAmt{};
     };
 
@@ -121,6 +147,15 @@ private:
     void fireGridsStep(long long absStep);
     void fireMarblesStep(long long absStep);
     void triggerVoice(int v, float velocity);
+    void strike(int v, float velocity);
+    void updateMorph();
+    static SampleSlot::Ptr makeSample(juce::AudioFormatReader& reader, const juce::String& name);
+    static SampleSlot::Ptr unpackSample(const juce::String& name, const juce::String& packed);
+    void setSample(int voice, SampleSlot::Ptr sample);
+    SampleSlot::Ptr getSample(int voice) const;
+    void editMorphTarget(const juce::String& name, const juce::String& after);
+    struct SampleEdit;
+    struct MorphEdit;
     void fireLockedStep(long long absStep);
     void firePendingHits();
     void clearPendingHits();
@@ -138,6 +173,7 @@ private:
     std::array<ChannelStrip, kVoices> channels_;
     FxDelay delay_;
     FxReverb reverb_;
+    MasterBus master_;
 
     // Cached parameter pointers
     std::array<VoiceParams, kVoices> vp_{};
@@ -153,6 +189,26 @@ private:
     std::atomic<float>* pDSync_{}; std::atomic<float>* pDDiv_{}; std::atomic<float>* pDTime_{}; std::atomic<float>* pDFb_{};
     std::atomic<float>* pDTone_{}; std::atomic<float>* pDPing_{}; std::atomic<float>* pDTape_{}; std::atomic<float>* pDRet_{};
     std::atomic<float>* pRDecay_{}; std::atomic<float>* pRBright_{}; std::atomic<float>* pRPre_{}; std::atomic<float>* pRWidth_{}; std::atomic<float>* pRRet_{};
+
+    std::atomic<float>* pGlue_{}; std::atomic<float>* pBusDrive_{}; std::atomic<float>* pDuck_{}; std::atomic<float>* pDuckRel_{};
+    std::atomic<float>* pDuckBy_{}; std::atomic<float>* pMorph_{};
+
+    // Every continuous parameter. The audio code reads "value", which lies between the knob and the target.
+    struct Morphing {
+        juce::RangedAudioParameter* param{};
+        std::atomic<float>* knob{};
+        std::atomic<float> value{ 0.0f };
+        std::atomic<float> target{ -1.0f }; // normalised; negative = no target
+    };
+    std::deque<Morphing> morphing_;
+    std::atomic<bool> hasMorphTarget_{ false };
+
+    std::array<SampleSlot, kVoices> samples_;
+    juce::CriticalSection sampleLock_; // between non-audio threads only
+    std::array<int, kVoices> flamLeft_{};
+    std::array<float, kVoices> flamVelocity_{};
+    float duckEnv_{ 0.0f }, duckGain_{ 1.0f }, duckHit_{ 0.0f }, duckCoef_{ 0.0f };
+    int duckBy_{ 0 };
 
     // Clock state (positions in 16th notes)
     double sampleRate_{ 44100.0 };
@@ -197,6 +253,7 @@ private:
 
     std::array<std::atomic<float>, kVoices> channelPeaks_{};
     std::array<std::atomic<float>, kVoices> channelGRs_{};
+    std::atomic<float> masterGR_{ 0.0f };
     std::atomic<float> masterPeakL_{ 0.0f }, masterPeakR_{ 0.0f }, dlyPeak_{ 0.0f }, revPeak_{ 0.0f };
     float dlyPeakHold_{ 0.0f }, revPeakHold_{ 0.0f };
 

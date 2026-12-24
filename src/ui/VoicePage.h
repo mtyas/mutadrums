@@ -270,7 +270,7 @@ private:
 // =====================================================================================
 //  VoicePage — everything about the selected voice
 // =====================================================================================
-class VoicePage : public juce::Component {
+class VoicePage : public juce::Component, public juce::FileDragAndDropTarget {
 public:
     explicit VoicePage(MutadrumsAudioProcessor& p) : proc_(p), state_(p.getAPVTS()), eq_(state_, &p.getUndoManager()) {
         for (auto* c : std::initializer_list<juce::Component*>{ &engine_, &trig_, &choke_, &note_,
@@ -278,7 +278,8 @@ public:
                                                                 &send1_, &send2_, &out_, &lfoRate_, &lfoShape_,
                                                                 &eqOn_, &eq_, &eqLoF_, &eqLoG_, &eqMidF_, &eqMidQ_, &eqMidG_, &eqHiF_, &eqHiG_,
                                                                 &drvOn_, &drvMode_, &drive_, &drvTone_, &drvTrim_,
-                                                                &cmpOn_, &cmpThr_, &cmpRat_, &cmpAtk_, &cmpRel_, &cmpMak_ })
+                                                                &cmpOn_, &cmpThr_, &cmpRat_, &cmpAtk_, &cmpRel_, &cmpMak_,
+                                                                &flam_, &sampleOn_, &load_ })
             addAndMakeVisible(c);
         for (int i = 0; i < kNumModSlots; ++i) addAndMakeVisible(slots_.add(new ModSlotRow(i)));
 
@@ -287,6 +288,11 @@ public:
                                "MIDI notes always play it as well.");
         choke_.combo.setTooltip("Voices in the same group cut each other off (e.g. closed hat chokes open hat).");
         note_.combo.setTooltip("MIDI note that plays this voice");
+
+        flam_.setTooltipText("Flam: a soft stroke first, then the main hit this much later. 0 = off.");
+        sampleOn_.setTooltip("Play the loaded sample in place of the engine");
+        load_.setTooltip("Load a WAV, AIFF, FLAC, OGG or MP3 file (up to 20 seconds).\nYou can also drop a file here or on a pad. The sample is saved with your project and presets.");
+        load_.onClick = [this] { chooseSample(); };
 
         tune_.setTooltipText("Pitch in semitones. Double-click to reset.");
         decay_.setTooltipText("Length of the sound");
@@ -347,13 +353,16 @@ public:
         cmpRel_.attach(state_, vid(voice_, V::cmpRel), um);
         cmpMak_.attach(state_, vid(voice_, V::cmpMak), um);
         for (auto* s : slots_) s->attach(state_, voice_, um);
+        flam_.attach(state_, vid(voice_, V::flam), um);
+        sampleOn_.attach(state_, vid(voice_, V::sample), um);
+        sampleOn_.setOnColour(Theme::voice(voice_));
 
         engineWatch_ = std::make_unique<juce::ParameterAttachment>(*state_.getParameter(vid(voice_, V::engine)),
                                                                    [this](float e) { setEngine(juce::roundToInt(e)); });
         engineWatch_->sendInitialUpdate();
 
         const auto col = Theme::voice(voice_);
-        for (auto* k : { &tune_, &decay_, &tone_, &char_ }) k->setAccent(col);
+        for (auto* k : { &tune_, &decay_, &tone_, &char_, &flam_ }) k->setAccent(col);
         eq_.setVoice(voice_);
         eq_.setColour(col);
         eqOn_.setOnColour(col);
@@ -364,6 +373,10 @@ public:
     }
 
     void refresh() {
+        const auto name = proc_.isPlayingSample(voice_) ? proc_.getSampleName(voice_) : juce::String();
+        if (name != sampleName_) { sampleName_ = name; setEngine(engineIdx_); }
+        sampleOn_.setEnabled(proc_.getSampleName(voice_).isNotEmpty());
+
         // Live per-hit modulation rings
         auto mod = [this](int d) { return proc_.voiceMod[static_cast<size_t>(voice_)][static_cast<size_t>(d)].load(); };
         tune_.setModOffset(mod(MOD_DEST_PITCH) * 24.0f / 72.0f);
@@ -390,11 +403,12 @@ public:
         g.drawText("VOICE " + juce::String(voice_ + 1), head.removeFromLeft(80), juce::Justification::centredLeft);
         g.setColour(Theme::textDim);
         g.setFont(Theme::font(13.0f));
-        g.drawText(getEngineInfo(engineIdx_).name, head, juce::Justification::centredLeft);
+        g.drawText(sampleName_.isNotEmpty() ? sampleName_ : juce::String(getEngineInfo(engineIdx_).name), head.withTrimmedRight(150), juce::Justification::centredLeft);
 
         g.setColour(Theme::textDim);
         g.setFont(Theme::font(11.5f));
-        g.drawFittedText(getEngineInfo(engineIdx_).blurb, blurbArea_, juce::Justification::topLeft, 2, 0.9f);
+        g.drawFittedText(sampleName_.isNotEmpty() ? "Your sample. Decay at 100% plays it to the end; Start skips into it."
+                                                  : getEngineInfo(engineIdx_).blurb, blurbArea_, juce::Justification::topLeft, 2, 0.9f);
 
         Theme::panelBox(g, modArea_.toFloat(), "Modulation  (per hit)", Theme::mod);
         Theme::panelBox(g, sendArea_.toFloat(), "Output");
@@ -414,7 +428,7 @@ public:
         g.fillRoundedRectangle(bar.withLeft(bar.getRight() - bar.getWidth() * grN), 2.0f);
         g.setColour(Theme::textDim);
         g.setFont(Theme::font(10.0f, true));
-        g.drawText("GR " + juce::String(-gr_, 1) + " dB", grLabel_, juce::Justification::centredLeft);
+        g.drawText("GR " + juce::String(gr_ < 0.05f ? 0.0f : -gr_, 1) + " dB", grLabel_, juce::Justification::centredLeft);
     }
 
     void resized() override {
@@ -424,7 +438,10 @@ public:
         soundArea_ = r.removeFromTop(180);
         {
             auto a = soundArea_.reduced(12, 0);
-            a.removeFromTop(32);
+            auto head = a.removeFromTop(32);
+            load_.setBounds(head.removeFromRight(76).reduced(0, 5));
+            head.removeFromRight(6);
+            sampleOn_.setBounds(head.removeFromRight(68).reduced(0, 5));
             a.removeFromBottom(10);
             auto left = a.removeFromLeft(300);
             engine_.setBounds(left.removeFromTop(46));
@@ -440,12 +457,13 @@ public:
             note_.setBounds(row);
 
             a.removeFromLeft(14);
-            const int kw = a.getWidth() / 4;
+            const int kw = a.getWidth() / 5;
             auto knobs = a.withSizeKeepingCentre(a.getWidth(), 112);
             tune_.setBounds(knobs.removeFromLeft(kw).reduced(4, 0));
             decay_.setBounds(knobs.removeFromLeft(kw).reduced(4, 0));
             tone_.setBounds(knobs.removeFromLeft(kw).reduced(4, 0));
-            char_.setBounds(knobs.reduced(4, 0));
+            char_.setBounds(knobs.removeFromLeft(kw).reduced(4, 0));
+            flam_.setBounds(knobs.reduced(4, 0));
         }
         r.removeFromTop(10);
 
@@ -524,9 +542,32 @@ public:
         }
     }
 
+    bool isInterestedInFileDrag(const juce::StringArray& files) override { return files.size() > 0 && MutadrumsAudioProcessor::canLoad(files[0]); }
+    void filesDropped(const juce::StringArray& files, int, int) override { loadSample(files[0]); }
+
 private:
+    void loadSample(const juce::File& file) {
+        if (proc_.loadSample(voice_, file)) proc_.triggerVoiceManual(voice_);
+        else juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, "Couldn't load this file",
+                                                    file.getFileName() + " is not an audio file Mutadrums can read.");
+    }
+    void chooseSample() {
+        chooser_ = std::make_unique<juce::FileChooser>("Load a sample", juce::File(), "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3");
+        chooser_->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                              [self = juce::Component::SafePointer<VoicePage>(this)](const juce::FileChooser& fc) {
+                                  if (self != nullptr && fc.getResult().existsAsFile()) self->loadSample(fc.getResult());
+                              });
+    }
     void setEngine(int e) {
         engineIdx_ = e;
+        if (sampleName_.isNotEmpty()) {
+            tone_.setLabel("Tone");
+            char_.setLabel("Start");
+            tone_.setTooltipText("Below the middle cuts highs, above it cuts lows");
+            char_.setTooltipText("Where in the sample a hit starts. Modulate it for variation.");
+            repaint();
+            return;
+        }
         const auto& info = getEngineInfo(e);
         tone_.setLabel(info.toneLabel);
         char_.setLabel(info.charLabel);
@@ -545,6 +586,12 @@ private:
     ChoiceBox engine_{ "Engine" }, trig_{ "Trigger" }, choke_{ "Choke" }, note_{ "MIDI Note" }, out_;
     Knob tune_{ "Tune" }, decay_{ "Decay" }, tone_{ "Tone" }, char_{ "Character" };
     Knob level_{ "Level", Theme::text }, pan_{ "Pan", Theme::text }, send1_{ "Delay", Theme::marblesT(0) }, send2_{ "Reverb", Theme::marblesT(1) };
+
+    Knob flam_{ "Flam" };
+    ToggleChip sampleOn_{ "SAMPLE" };
+    juce::TextButton load_{ "LOAD..." };
+    juce::String sampleName_;
+    std::unique_ptr<juce::FileChooser> chooser_;
 
     juce::OwnedArray<ModSlotRow> slots_;
     ChoiceBox lfoRate_, lfoShape_;

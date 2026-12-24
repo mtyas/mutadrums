@@ -15,7 +15,7 @@ namespace Mutadrums {
 // =====================================================================================
 //  One pad per voice: click to select + audition. Shows engine, trigger, activity, M/S.
 // =====================================================================================
-class VoicePad : public juce::Component, public juce::SettableTooltipClient {
+class VoicePad : public juce::Component, public juce::SettableTooltipClient, public juce::FileDragAndDropTarget {
 public:
     VoicePad(MutadrumsAudioProcessor& p, int index) : proc_(p), index_(index) {
         auto& s = p.getAPVTS();
@@ -32,7 +32,7 @@ public:
                                                                [this](float v) { trig_ = juce::roundToInt(v); repaint(); });
         engineAtt_->sendInitialUpdate();
         trigAtt_->sendInitialUpdate();
-        setTooltip("Click to select and play. Use the M / S buttons to mute or solo.");
+        setTooltip("Click to select and play. Use the M / S buttons to mute or solo.\nDrop an audio file here to play it on this pad.");
         setMouseCursor(juce::MouseCursor::PointingHandCursor);
     }
 
@@ -79,10 +79,9 @@ public:
         g.fillRoundedRectangle(meter.withWidth(meter.getWidth() * juce::jlimit(0.0f, 1.0f, (db + 48.0f) / 48.0f)), 2.0f);
 
         // Engine name
-        const auto& info = getEngineInfo(engine_);
         g.setColour(Theme::text);
         g.setFont(Theme::font(13.5f, true));
-        g.drawFittedText(info.shortName, top.removeFromTop(18.0f).toNearestInt(), juce::Justification::centredLeft, 1, 0.8f);
+        g.drawFittedText(proc_.getVoiceName(index_, true), top.removeFromTop(18.0f).toNearestInt(), juce::Justification::centredLeft, 1, 0.8f);
 
         // Trigger source
         g.setColour(trig_ == 0 ? Theme::textFaint : Theme::textDim);
@@ -96,6 +95,15 @@ public:
         auto bottom = r.removeFromBottom(18);
         mute_.setBounds(bottom.removeFromLeft(bottom.getWidth() / 2).withTrimmedRight(2));
         solo_.setBounds(bottom.withTrimmedLeft(2));
+    }
+
+    bool isInterestedInFileDrag(const juce::StringArray& files) override { return files.size() > 0 && MutadrumsAudioProcessor::canLoad(files[0]); }
+    void fileDragEnter(const juce::StringArray&, int, int) override { flash_ = 1.0f; repaint(); }
+    void filesDropped(const juce::StringArray& files, int, int) override {
+        if (proc_.loadSample(index_, files[0])) {
+            if (onSelect) onSelect(index_);
+            proc_.triggerVoiceManual(index_);
+        }
     }
 
     void mouseDown(const juce::MouseEvent& e) override {

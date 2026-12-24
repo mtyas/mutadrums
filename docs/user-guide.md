@@ -88,6 +88,8 @@ Everything about the selected voice.
 | **Tune** | Pitch, ±36 semitones |
 | **Decay** | Length of the sound |
 | **Tone / Character** | Engine-specific; their labels change with the engine |
+| **Flam** | A soft stroke first, then the main hit this much later (up to 60 ms). Off at 0. |
+| **SAMPLE / LOAD** | Your own sample in place of the engine (see [Samples](#samples)) |
 | **Output panel** | Level, pan, delay send, reverb send, and the **Output** selector (see [Separate outputs](separate-outputs.md)) |
 
 ### Engines
@@ -106,6 +108,17 @@ Everything about the selected voice.
 | Resonant Snare | Noise Tone | Snappy | Dual resonators and noise |
 | Metal Cymbal | Colour | Noise | Six detuned metallic oscillators |
 | Additive Bell | Brightness | Inharmonic | Additive inharmonic partials |
+
+### Samples
+
+Drop an audio file on a pad or on the VOICE page, or press **LOAD**. Mutadrums reads WAV, AIFF, FLAC, OGG and MP3, uses the first 20 seconds, and mixes stereo down to mono, because every channel is mono until its pan knob.
+
+- **Tune** changes the speed and pitch together.
+- **Decay** at 100% plays the sample to its end. Lower values fade it out sooner.
+- **Tone** cuts highs below 50% and lows above it.
+- **Start** skips into the sample. Modulate it with *Random* so no two hits are the same.
+
+**SAMPLE** switches between the sample and the engine. The audio is stored inside your project and presets, so they don't need the original file.
 
 ## Modulation
 
@@ -148,6 +161,19 @@ All eight channels side by side. Each strip has **EQ / DRV / CMP** insert switch
 - **Reverb:** an 8-line feedback delay network. **Decay** is set as a real RT60 (0.3–12 s), plus Brightness, Pre-delay and Width. It cannot run away into feedback.
 
 Both show a live picture of the echo pattern or decay.
+
+- **Master:** works on everything that plays through the Main output. **Glue** compresses the whole kit gently and makes up the level. **Drive** rounds the peaks.
+- **Duck:** each hit on the **Duck by** channel, usually the kick, pushes the other channels and the effects down, and **Release** sets how long they take to come back. It works even when that channel is muted, so a silent channel can pump the rest.
+
+### Morph
+
+Two versions of a kit on one knob:
+
+1. Press **Set target** to remember the knobs as they are.
+2. Change the sound. At **Morph** 0% you hear the knobs, at 100% the target.
+3. Automate Morph for builds, breakdowns and slow changes.
+
+**Swap** exchanges the two and **Clear** forgets the target. Every knob takes part except tempo and master volume. Engines, triggers, notes and switches don't change. The target is saved in projects and presets.
 
 ## STEPS page: locked patterns
 

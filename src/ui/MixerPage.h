@@ -108,7 +108,7 @@ public:
         g.drawText(juce::String(index_ + 1), head.removeFromTop(15), juce::Justification::centred);
         g.setColour(Theme::textDim);
         g.setFont(Theme::font(10.5f));
-        g.drawFittedText(getEngineInfo(engine_).shortName, head, juce::Justification::centred, 1, 0.7f);
+        g.drawFittedText(proc_.getVoiceName(index_, true), head, juce::Justification::centred, 1, 0.7f);
     }
 
     void resized() override {
