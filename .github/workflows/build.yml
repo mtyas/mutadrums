@@ -65,11 +65,33 @@ jobs:
 
       - name: Configure
         shell: bash
-        run: cmake -B build ${{ matrix.configure }}
+        run: cmake -B build ${{ matrix.configure }} -DMUTADRUMS_BUILD_TESTS=ON
 
       - name: Build
         shell: bash
-        run: cmake --build build --config Release --parallel --target Mutadrums_CLAP Mutadrums_VST3 Mutadrums_Standalone
+        run: .github/scripts/run.sh cmake --build build --config Release --parallel 4 --target Mutadrums_CLAP Mutadrums_VST3 Mutadrums_Standalone MutadrumsTests
+
+      - name: Test
+        shell: bash
+        run: |
+          tests=$(find build -type f \( -name MutadrumsTests -o -name MutadrumsTests.exe \) | head -1)
+          .github/scripts/run.sh "$tests"
+
+      - name: Sign for local use (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          # Ad-hoc signature over each whole bundle (free, not notarised). Without it the bundles leave the
+          # build unsigned or with a broken signature, which macOS reports as "damaged"
+          find build -path '*_artefacts*' \( -name '*.vst3' -o -name '*.clap' -o -name '*.component' -o -name '*.app' \) -prune -print0 |
+            while IFS= read -r -d '' b; do
+              codesign --force --deep --sign - "$b"
+              codesign --verify --strict "$b"
+            done
+
+      - name: Validate plugins (pluginval, clap-validator)
+        shell: bash
+        run: .github/scripts/validate-plugins.sh build
 
       - name: Package
         shell: bash

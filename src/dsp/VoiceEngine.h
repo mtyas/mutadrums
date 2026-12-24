@@ -13,6 +13,7 @@
 #include <algorithm>
 #include "PlaitsDrums.h"
 #include "BraidsDrums.h"
+#include "SamplePlayer.h"
 
 namespace Mutadrums {
 
@@ -158,6 +159,7 @@ public:
         braidsSnare_.init(sampleRate);
         braidsCymbal_.init(sampleRate);
         braidsBell_.init(sampleRate);
+        sampler_.init(sampleRate);
         chokeStep_ = 1.0f / (0.004f * sampleRate); // 4 ms declick on choke
         dirty_ = true;
     }
@@ -174,6 +176,7 @@ public:
         braidsSnare_.reset();
         braidsCymbal_.reset();
         braidsBell_.reset();
+        sampler_.reset();
         chokeGain_ = 1.0f;
         choking_ = false;
         modOffsets_.fill(0.0f);
@@ -247,6 +250,16 @@ public:
     }
     int getEngineType() const { return engineType_; }
 
+    // A sample in place of the engine. Without one loaded, the engine plays.
+    void setSample(const SampleData* s, bool on) {
+        sampler_.setSample(s);
+        on = on && s != nullptr;
+        if (on != sampleOn_) {
+            reset();
+            sampleOn_ = on;
+        }
+    }
+
     void setTune(float semis)   { if (semis != tune_)  { tune_ = semis; dirty_ = true; } }
     void setDecay(float v)      { v = std::clamp(v, 0.0f, 1.0f); if (v != decay_) { decay_ = v; dirty_ = true; } }
     void setTone(float v)       { v = std::clamp(v, 0.0f, 1.0f); if (v != tone_)  { tone_ = v;  dirty_ = true; } }
@@ -270,7 +283,8 @@ private:
     void updateEffective() {
         dirty_ = false;
         const float semis = std::clamp(tune_ + modOffsets_[MOD_DEST_PITCH] * 24.0f, -48.0f, 48.0f);
-        pitchHz_ = getEngineInfo(engineType_).basePitchHz * std::pow(2.0f, semis / 12.0f);
+        pitchRatio_ = std::pow(2.0f, semis / 12.0f);
+        pitchHz_ = getEngineInfo(engineType_).basePitchHz * pitchRatio_;
         effDecay_ = std::clamp(decay_ + modOffsets_[MOD_DEST_DECAY] * 0.5f, 0.0f, 1.0f);
         effTone_ = std::clamp(tone_ + modOffsets_[MOD_DEST_TONE] * 0.5f, 0.0f, 1.0f);
         effChar_ = std::clamp(char_ + modOffsets_[MOD_DEST_CHARACTER] * 0.5f, 0.0f, 1.0f);
@@ -279,6 +293,7 @@ private:
     }
 
     void triggerEngine(float velocity) {
+        if (sampleOn_) { sampler_.trigger(velocity); return; }
         switch (engineType_) {
             case ENGINE_PLAITS_ANALOG_BD:   plaitsAnalogBD_.trigger(velocity); break;
             case ENGINE_PLAITS_SYNTH_BD:    plaitsSynthBD_.trigger(velocity); break;
@@ -297,6 +312,7 @@ private:
     }
 
     void chokeEngine() {
+        if (sampleOn_) { sampler_.choke(); return; }
         switch (engineType_) {
             case ENGINE_PLAITS_ANALOG_BD:   plaitsAnalogBD_.choke(); break;
             case ENGINE_PLAITS_SYNTH_BD:    plaitsSynthBD_.choke(); break;
@@ -315,6 +331,7 @@ private:
     }
 
     inline float renderEngine() {
+        if (sampleOn_) return sampler_.process(pitchRatio_, effDecay_, effTone_, effChar_);
         const float p = pitchHz_, d = effDecay_, t = effTone_, c = effChar_;
         switch (engineType_) {
             case ENGINE_PLAITS_ANALOG_BD:   return plaitsAnalogBD_.process(p, d, t, c);
@@ -337,7 +354,7 @@ private:
     int engineType_{ ENGINE_PLAITS_ANALOG_BD };
 
     float tune_{ 0.0f }, decay_{ 0.5f }, tone_{ 0.5f }, char_{ 0.5f };
-    float pitchHz_{ 50.0f }, effDecay_{ 0.5f }, effTone_{ 0.5f }, effChar_{ 0.5f }, levelGain_{ 1.0f };
+    float pitchHz_{ 50.0f }, pitchRatio_{ 1.0f }, effDecay_{ 0.5f }, effTone_{ 0.5f }, effChar_{ 0.5f }, levelGain_{ 1.0f };
     bool dirty_{ true };
 
     std::array<ModSlot, kNumModSlots> slots_{};
@@ -360,6 +377,8 @@ private:
     BraidsSnare braidsSnare_;
     BraidsCymbal braidsCymbal_;
     BraidsBell braidsBell_;
+    SamplePlayer sampler_;
+    bool sampleOn_{ false };
 };
 
 } // namespace Mutadrums

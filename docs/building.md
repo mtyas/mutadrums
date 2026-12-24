@@ -47,6 +47,8 @@ cmake --build build --config Release --target Mutadrums_CLAP
 
 On macOS, add `-G Xcode` to the configure step if you prefer an Xcode project, and `-DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"` for a universal binary. With Xcode 16 or newer, also set `MACOSX_DEPLOYMENT_TARGET=11.0` in the environment before configuring (JUCE 7 needs it to build its helper tool).
 
+To build and run the tests, add `-DMUTADRUMS_BUILD_TESTS=ON` when configuring, build the `MutadrumsTests` target and run it.
+
 ## Install
 
 | Format | Windows | macOS |

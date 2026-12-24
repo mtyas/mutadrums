@@ -7,6 +7,7 @@
 // License, or (at your option) any later version. See the LICENSE file for details.
 
 #pragma once
+#include <map>
 #include <string>
 #include <vector>
 #include <array>
@@ -76,6 +77,9 @@ struct PresetData {
     std::string author;
     std::string description;
     bool isFactory{ false };
+    std::map<std::string, float> newer; // Params::newerIds(); missing ones get their default
+    std::array<std::string, 8> sampleNames, samples; // FLAC in base64
+    std::string morphTarget;
     int formatVersion{ 1 }; // 1 = original FX calibration (factory + old saves), 2 = current
 
     // Grids Sequencer

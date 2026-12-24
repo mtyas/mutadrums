@@ -303,6 +303,21 @@ public:
         }
         obj->setProperty("channels", chArray);
 
+        auto* newer = new juce::DynamicObject();
+        for (const auto& [id, value] : p.newer) newer->setProperty(juce::String(id), value);
+        obj->setProperty("newer", juce::var(newer));
+        if (!p.morphTarget.empty()) obj->setProperty("morphTarget", juce::String(p.morphTarget));
+        juce::Array<juce::var> samples;
+        for (size_t i = 0; i < p.samples.size(); ++i) {
+            if (p.samples[i].empty()) continue;
+            auto* s = new juce::DynamicObject();
+            s->setProperty("channel", static_cast<int>(i));
+            s->setProperty("name", juce::String(juce::CharPointer_UTF8(p.sampleNames[i].c_str())));
+            s->setProperty("flac", juce::String(p.samples[i]));
+            samples.add(juce::var(s));
+        }
+        if (!samples.isEmpty()) obj->setProperty("samples", samples);
+
         return juce::var(obj);
     }
 
@@ -365,6 +380,18 @@ public:
         p.reverbWidth = static_cast<float>(v.getProperty("reverbWidth", 0.85f));
         p.reverbReturnDB = static_cast<float>(v.getProperty("reverbReturnDB", -8.0f));
         p.masterVolumeDB = static_cast<float>(v.getProperty("masterVolumeDB", 0.0f));
+
+        if (auto* newer = v.getProperty("newer", {}).getDynamicObject())
+            for (const auto& prop : newer->getProperties())
+                p.newer[prop.name.toString().toStdString()] = static_cast<float>(prop.value);
+        p.morphTarget = v.getProperty("morphTarget", "").toString().toStdString();
+        if (auto* samples = v.getProperty("samples", {}).getArray())
+            for (const auto& s : *samples) {
+                const int ch = s.getProperty("channel", -1);
+                if (ch < 0 || ch >= static_cast<int>(p.samples.size())) continue;
+                p.sampleNames[static_cast<size_t>(ch)] = s.getProperty("name", "").toString().toStdString();
+                p.samples[static_cast<size_t>(ch)] = s.getProperty("flac", "").toString().toStdString();
+            }
 
         if (v.hasProperty("channels")) {
             auto* chArr = v.getProperty("channels", juce::var()).getArray();

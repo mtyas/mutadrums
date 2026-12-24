@@ -39,6 +39,8 @@ MutadrumsAudioProcessor::MutadrumsAudioProcessor()
         applyPreset(presetManager_.getCurrentPreset());
         currentPresetName_ = presetManager_.getCurrentPreset().name;
     }
+    // JUCE allocates the first time each parameter reports a change. Get that done here, not on the audio thread.
+    for (auto* p : getParameters()) p->sendValueChangedMessageToListeners(p->getValue());
     undoManager_.clearUndoHistory();
 }
 
@@ -58,12 +60,19 @@ void MutadrumsAudioProcessor::cacheParameterPointers() {
     auto P = [this](const juce::String& id) {
         auto* p = apvts_.getRawParameterValue(id);
         jassert(p != nullptr);
-        return p;
+        // Continuous parameters can morph. Tempo, master volume and Morph itself always follow their knob.
+        if (id == ID::bpm || id == ID::master || id == ID::morph || dynamic_cast<APF*>(apvts_.getParameter(id)) == nullptr) return p;
+        auto& m = morphing_.emplace_back();
+        m.param = apvts_.getParameter(id);
+        m.knob = p;
+        m.value.store(p->load());
+        return &m.value;
     };
     pRun_ = P(ID::run); pHostSync_ = P(ID::hostSync); pBpm_ = P(ID::bpm); pMaster_ = P(ID::master);
     pGX_ = P(ID::gridsX); pGY_ = P(ID::gridsY); pGChaos_ = P(ID::gridsChaos);
     pGDens_ = { P(ID::gridsDensBD), P(ID::gridsDensSD), P(ID::gridsDensHH) };
     pGLen_ = { P(ID::gridsLenBD), P(ID::gridsLenSD), P(ID::gridsLenHH) };
+    pPatLock_ = P(ID::patLock); pPatSlot_ = P(ID::patSlot); pFill_ = P(ID::fill);
     pGMode_ = P(ID::gridsMode); pGSwing_ = P(ID::gridsSwing);
     pMRate_ = P(ID::marblesRate); pMJitter_ = P(ID::marblesJitter); pMBias_ = P(ID::marblesBias);
     pMDejaVu_ = P(ID::marblesDejaVu); pMLength_ = P(ID::marblesLength); pMModel_ = P(ID::marblesModel);
@@ -72,6 +81,9 @@ void MutadrumsAudioProcessor::cacheParameterPointers() {
     pDSync_ = P(ID::dlySync); pDDiv_ = P(ID::dlyDiv); pDTime_ = P(ID::dlyTime); pDFb_ = P(ID::dlyFeedback);
     pDTone_ = P(ID::dlyTone); pDPing_ = P(ID::dlyPingPong); pDTape_ = P(ID::dlyTape); pDRet_ = P(ID::dlyReturn);
     pRDecay_ = P(ID::revDecay); pRBright_ = P(ID::revBright); pRPre_ = P(ID::revPreDelay); pRWidth_ = P(ID::revWidth); pRRet_ = P(ID::revReturn);
+
+    pGlue_ = P(ID::busGlue); pBusDrive_ = P(ID::busDrive); pDuck_ = P(ID::duck); pDuckRel_ = P(ID::duckRelease);
+    pDuckBy_ = P(ID::duckBy); pMorph_ = P(ID::morph);
 
     for (int v = 0; v < kVoices; ++v) {
         auto& p = vp_[static_cast<size_t>(v)];
@@ -85,6 +97,7 @@ void MutadrumsAudioProcessor::cacheParameterPointers() {
         p.drvOn = Q(V::drvOn); p.drive = Q(V::drive); p.drvTone = Q(V::drvTone); p.drvTrim = Q(V::drvTrim); p.drvMode = Q(V::drvMode);
         p.cmpOn = Q(V::cmpOn); p.cmpThr = Q(V::cmpThr); p.cmpRat = Q(V::cmpRat); p.cmpAtk = Q(V::cmpAtk);
         p.cmpRel = Q(V::cmpRel); p.cmpMak = Q(V::cmpMak);
+        p.sample = Q(V::sample); p.flam = Q(V::flam);
         for (int s = 0; s < kNumModSlots; ++s) {
             p.modSrc[static_cast<size_t>(s)] = P(modSrcId(v, s));
             p.modDst[static_cast<size_t>(s)] = P(modDstId(v, s));
@@ -93,7 +106,19 @@ void MutadrumsAudioProcessor::cacheParameterPointers() {
     }
 }
 
+void MutadrumsAudioProcessor::updateMorph() {
+    const float amount = hasMorphTarget_.load() ? pMorph_->load() : 0.0f;
+    for (auto& m : morphing_) {
+        const float knob = m.knob->load(std::memory_order_relaxed);
+        const float target = m.target.load(std::memory_order_relaxed);
+        if (amount <= 0.0f || target < 0.0f) { m.value.store(knob, std::memory_order_relaxed); continue; }
+        const float from = m.param->convertTo0to1(knob);
+        m.value.store(std::abs(from - target) < 1.0e-5f ? knob : m.param->convertFrom0to1(from + (target - from) * amount), std::memory_order_relaxed);
+    }
+}
+
 void MutadrumsAudioProcessor::pushParametersToDsp() {
+    updateMorph();
     auto f = [](std::atomic<float>* a) { return a->load(std::memory_order_relaxed); };
     auto i = [](std::atomic<float>* a) { return static_cast<int>(std::lround(a->load(std::memory_order_relaxed))); };
     auto b = [](std::atomic<float>* a) { return a->load(std::memory_order_relaxed) > 0.5f; };
@@ -120,6 +145,9 @@ void MutadrumsAudioProcessor::pushParametersToDsp() {
     delay_.setParameters(f(pDTime_), f(pDFb_), f(pDTone_), f(pDPing_), f(pDRet_), b(pDSync_), i(pDDiv_), f(pDTape_));
     reverb_.setParameters(f(pRDecay_), f(pRBright_), f(pRPre_), f(pRWidth_), f(pRRet_));
     masterTarget_ = dbToGain(f(pMaster_));
+    master_.setParameters(f(pGlue_), f(pBusDrive_));
+    duckBy_ = i(pDuckBy_);
+    duckCoef_ = std::exp(-3.0f / (0.001f * f(pDuckRel_) * static_cast<float>(sampleRate_))); // 95% back after the release time
 
     bool anySolo = false;
     for (const auto& p : vp_) anySolo |= b(p.solo);
@@ -130,6 +158,7 @@ void MutadrumsAudioProcessor::pushParametersToDsp() {
         auto& ch = channels_[static_cast<size_t>(v)];
 
         voice.setEngineType(i(p.engine));
+        voice.setSample(samples_[static_cast<size_t>(v)].acquire(), b(p.sample));
         voice.setTune(f(p.tune));
         voice.setDecay(f(p.decay));
         voice.setTone(f(p.tone));
@@ -260,7 +289,17 @@ void MutadrumsAudioProcessor::applyPreset(const PresetData& p) {
             setParam(modDstId(v, s), static_cast<float>(juce::jlimit(0, NUM_MOD_DESTINATIONS - 1, dsts[s])));
             setParam(modAmtId(v, s), amts[s]);
         }
+        const auto i = static_cast<size_t>(v);
+        setSample(v, p.samples[i].empty() ? nullptr : unpackSample(p.sampleNames[i], p.samples[i]));
     }
+
+    for (const auto& id : newerIds()) {
+        const auto it = p.newer.find(id.toStdString());
+        if (it != p.newer.end()) setParam(id, it->second);
+        else if (auto* param = apvts_.getParameter(id)) param->setValueNotifyingHost(param->getDefaultValue());
+    }
+    setParam(ID::morph, 0.0f);
+    setMorphTarget(p.morphTarget);
 }
 
 PresetData MutadrumsAudioProcessor::captureState() const {
@@ -331,8 +370,172 @@ PresetData MutadrumsAudioProcessor::captureState() const {
             *dsts[s] = geti(modDstId(v, s));
             *amts[s] = get(modAmtId(v, s));
         }
+        if (const auto sample = getSample(v)) {
+            p.sampleNames[static_cast<size_t>(v)] = sample->name;
+            p.samples[static_cast<size_t>(v)] = sample->packed;
+        }
     }
+    for (const auto& id : newerIds()) p.newer[id.toStdString()] = get(id);
+    p.morphTarget = getMorphTarget().toStdString();
     return p;
+}
+
+// =====================================================================================
+//  Samples
+// =====================================================================================
+struct MutadrumsAudioProcessor::SampleEdit : public juce::UndoableAction {
+    SampleEdit(MutadrumsAudioProcessor& p, int v, SampleSlot::Ptr b, SampleSlot::Ptr a) : proc(p), voice(v), before(std::move(b)), after(std::move(a)) {}
+    bool perform() override { proc.setSample(voice, after); return true; }
+    bool undo() override { proc.setSample(voice, before); return true; }
+    int getSizeInUnits() override { return 1000; }
+    MutadrumsAudioProcessor& proc;
+    const int voice;
+    const SampleSlot::Ptr before, after;
+};
+
+namespace {
+juce::AudioFormatManager& audioFormats() {
+    static juce::AudioFormatManager manager;
+    if (manager.getNumKnownFormats() == 0) manager.registerBasicFormats();
+    return manager;
+}
+}
+
+bool MutadrumsAudioProcessor::canLoad(const juce::File& file) {
+    return audioFormats().findFormatForFileExtension(file.getFileExtension()) != nullptr;
+}
+
+SampleSlot::Ptr MutadrumsAudioProcessor::makeSample(juce::AudioFormatReader& reader, const juce::String& name) {
+    if (reader.sampleRate <= 0.0 || reader.lengthInSamples <= 0 || reader.numChannels == 0) return nullptr;
+    const int length = static_cast<int>(juce::jmin(static_cast<double>(reader.lengthInSamples), kMaxSampleSeconds * reader.sampleRate));
+    juce::AudioBuffer<float> buffer(static_cast<int>(reader.numChannels), length);
+    if (!reader.read(buffer.getArrayOfWritePointers(), buffer.getNumChannels(), 0, length)) return nullptr;
+    for (int c = 1; c < buffer.getNumChannels(); ++c) buffer.addFrom(0, 0, buffer, c, 0, length);
+    float gain = 1.0f / static_cast<float>(buffer.getNumChannels());
+    const float peak = buffer.getMagnitude(0, 0, length) * gain;
+    if (peak > 1.0f) gain /= peak;
+    buffer.applyGain(0, 0, length, gain);
+
+    auto s = std::make_shared<SampleData>();
+    s->name = name.toStdString();
+    s->rate = reader.sampleRate;
+    s->audio.assign(static_cast<size_t>(length) + 3, 0.0f);
+    std::copy_n(buffer.getReadPointer(0), length, s->audio.begin());
+    return s;
+}
+
+SampleSlot::Ptr MutadrumsAudioProcessor::unpackSample(const juce::String& name, const juce::String& packed) {
+    juce::MemoryOutputStream bytes;
+    if (packed.isEmpty() || !juce::Base64::convertFromBase64(bytes, packed)) return nullptr;
+    std::unique_ptr<juce::AudioFormatReader> reader(juce::FlacAudioFormat().createReaderFor(
+        new juce::MemoryInputStream(bytes.getMemoryBlock(), true), true));
+    auto sample = reader != nullptr ? makeSample(*reader, name) : nullptr;
+    if (sample != nullptr) std::const_pointer_cast<SampleData>(sample)->packed = packed.toStdString(); // nobody else has it yet
+    return sample;
+}
+
+bool MutadrumsAudioProcessor::loadSample(int voice, const juce::File& file) {
+    if (voice < 0 || voice >= kVoices) return false;
+    std::unique_ptr<juce::AudioFormatReader> reader(audioFormats().createReaderFor(file));
+    if (reader == nullptr) return false;
+    const auto raw = makeSample(*reader, file.getFileNameWithoutExtension());
+    if (raw == nullptr) return false;
+
+    juce::MemoryBlock flac;
+    {
+        const int length = static_cast<int>(raw->audio.size()) - 3;
+        std::unique_ptr<juce::AudioFormatWriter> writer(juce::FlacAudioFormat().createWriterFor(
+            new juce::MemoryOutputStream(flac, false), raw->rate, 1, 24, {}, 0));
+        const float* data[] = { raw->audio.data() };
+        if (writer == nullptr || !writer->writeFromFloatArrays(data, 1, length)) return false;
+    }
+    // Use the packed version, so it sounds the same now and after reopening the project
+    const auto sample = unpackSample(raw->name, juce::Base64::toBase64(flac.getData(), flac.getSize()));
+    if (sample == nullptr) return false;
+
+    using namespace Params;
+    undoManager_.beginNewTransaction("Load sample");
+    undoManager_.perform(new SampleEdit(*this, voice, getSample(voice), sample));
+    setParam(vid(voice, V::sample), 1.0f);
+    setParam(vid(voice, V::tune), 0.0f);
+    setParam(vid(voice, V::decay), 1.0f);
+    setParam(vid(voice, V::tone), 0.5f);
+    setParam(vid(voice, V::chr), 0.0f);
+    updateHostDisplay(ChangeDetails().withNonParameterStateChanged(true));
+    return true;
+}
+
+void MutadrumsAudioProcessor::setSample(int voice, SampleSlot::Ptr sample) {
+    const juce::ScopedLock sl(sampleLock_);
+    samples_[static_cast<size_t>(voice)].set(std::move(sample));
+}
+
+SampleSlot::Ptr MutadrumsAudioProcessor::getSample(int voice) const {
+    const juce::ScopedLock sl(sampleLock_);
+    return samples_[static_cast<size_t>(voice)].get();
+}
+
+juce::String MutadrumsAudioProcessor::getSampleName(int voice) const {
+    const auto s = getSample(voice);
+    return s != nullptr ? juce::String(juce::CharPointer_UTF8(s->name.c_str())) : juce::String();
+}
+
+// =====================================================================================
+//  Morph
+// =====================================================================================
+struct MutadrumsAudioProcessor::MorphEdit : public juce::UndoableAction {
+    MorphEdit(MutadrumsAudioProcessor& p, juce::String b, juce::String a) : proc(p), before(std::move(b)), after(std::move(a)) {}
+    bool perform() override { proc.setMorphTarget(after); return true; }
+    bool undo() override { proc.setMorphTarget(before); return true; }
+    int getSizeInUnits() override { return before.length() + after.length(); }
+    MutadrumsAudioProcessor& proc;
+    const juce::String before, after;
+};
+
+// One "id value" pair per continuous parameter, normalised
+juce::String MutadrumsAudioProcessor::getMorphTarget() const {
+    juce::String s;
+    if (hasMorphTarget_.load())
+        for (const auto& m : morphing_)
+            if (m.target.load() >= 0.0f) s << m.param->paramID << " " << juce::String(m.target.load(), 5) << " ";
+    return s.trim();
+}
+
+void MutadrumsAudioProcessor::setMorphTarget(const juce::String& text) {
+    const auto words = juce::StringArray::fromTokens(text, " ", {});
+    std::map<juce::String, float> values;
+    for (int i = 0; i + 1 < words.size(); i += 2) values[words[i]] = juce::jlimit(0.0f, 1.0f, words[i + 1].getFloatValue());
+    for (auto& m : morphing_) {
+        const auto it = values.find(m.param->paramID);
+        m.target.store(it != values.end() ? it->second : -1.0f);
+    }
+    hasMorphTarget_.store(!values.empty());
+}
+
+void MutadrumsAudioProcessor::editMorphTarget(const juce::String& name, const juce::String& after) {
+    undoManager_.beginNewTransaction(name);
+    undoManager_.perform(new MorphEdit(*this, getMorphTarget(), after));
+    updateHostDisplay(ChangeDetails().withNonParameterStateChanged(true));
+}
+
+void MutadrumsAudioProcessor::captureMorphTarget() {
+    juce::String s;
+    for (const auto& m : morphing_) s << m.param->paramID << " " << juce::String(m.param->getValue(), 5) << " ";
+    editMorphTarget("Set morph target", s.trim());
+}
+
+void MutadrumsAudioProcessor::clearMorphTarget() { editMorphTarget("Clear morph target", {}); }
+
+void MutadrumsAudioProcessor::swapMorphTarget() {
+    if (!hasMorphTarget()) return;
+    std::vector<float> targets;
+    for (const auto& m : morphing_) targets.push_back(m.target.load());
+    captureMorphTarget();
+    size_t i = 0;
+    for (auto& m : morphing_) {
+        if (targets[i] >= 0.0f) m.param->setValueNotifyingHost(targets[i]);
+        ++i;
+    }
 }
 
 // =====================================================================================
@@ -346,14 +549,21 @@ void MutadrumsAudioProcessor::prepareToPlay(double sampleRate, int) {
     }
     delay_.init(static_cast<float>(sampleRate));
     reverb_.init(static_cast<float>(sampleRate));
+    master_.init(static_cast<float>(sampleRate));
     bpm_ = pBpm_->load();
     pushParametersToDsp();
     for (auto& c : channels_) c.reset();
     delay_.reset();
     reverb_.reset();
     masterGain_ = masterTarget_;
+    master_.reset();
+    duckEnv_ = duckHit_ = 0.0f;
+    duckGain_ = 1.0f;
+    flamLeft_.fill(0);
     wasRunning_ = false;
     expectedHostPos_ = -1.0;
+    hits_.ensureSize(65536);
+    clearPendingHits();
 }
 
 void MutadrumsAudioProcessor::releaseResources() {
@@ -377,12 +587,30 @@ void MutadrumsAudioProcessor::triggerVoiceManual(int voiceIndex) {
         pendingManual_.fetch_or(1u << voiceIndex);
 }
 
+// One hit. With Flam, a soft stroke comes first and the main one follows.
 void MutadrumsAudioProcessor::triggerVoice(int v, float velocity) {
+    const auto i = static_cast<size_t>(v);
+    const auto level = static_cast<juce::uint8>(juce::jlimit(1, 127, juce::roundToInt(velocity * 127.0f)));
+    hits_.addEvent(juce::MidiMessage::noteOn(1, v, level), currentSample_);
+    hits_.addEvent(juce::MidiMessage::noteOff(1, v), currentSample_ + 1);
+    voiceHitCount[i].fetch_add(1);
+
+    const float flamMs = vp_[i].flam->load(std::memory_order_relaxed);
+    flamLeft_[i] = flamMs < 0.05f ? 0 : juce::roundToInt(flamMs * 0.001 * sampleRate_);
+    flamVelocity_[i] = velocity;
+    strike(v, flamLeft_[i] > 0 ? velocity * 0.4f : velocity);
+}
+
+void MutadrumsAudioProcessor::strike(int v, float velocity) {
     const int cg = chokeGroup_[static_cast<size_t>(v)];
     if (cg > 0) {
         for (int j = 0; j < kVoices; ++j)
-            if (j != v && chokeGroup_[static_cast<size_t>(j)] == cg) voices_[static_cast<size_t>(j)].choke();
+            if (j != v && chokeGroup_[static_cast<size_t>(j)] == cg) {
+                voices_[static_cast<size_t>(j)].choke();
+                flamLeft_[static_cast<size_t>(j)] = 0;
+            }
     }
+    if (v == duckBy_) duckHit_ = velocity;
     ModContext ctx;
     ctx.x[0] = marbles_.getVoltage(0);
     ctx.x[1] = marbles_.getVoltage(1);
@@ -392,17 +620,125 @@ void MutadrumsAudioProcessor::triggerVoice(int v, float velocity) {
 
     auto& voice = voices_[static_cast<size_t>(v)];
     voice.trigger(velocity, ctx);
-    voiceHitCount[static_cast<size_t>(v)].fetch_add(1);
     for (int d = 0; d < NUM_MOD_DESTINATIONS; ++d)
         voiceMod[static_cast<size_t>(v)][static_cast<size_t>(d)].store(voice.getModOffset(d));
+}
+
+void MutadrumsAudioProcessor::fireLockedStep(long long absStep) {
+    lockedStep.store(static_cast<int>(absStep % 1000000));
+    const int slot = getPatternSlot();
+    const double swingDelay = static_cast<double>(swing_) * 0.5;
+    const bool odd = (absStep & 1) != 0;
+    const double start = static_cast<double>(absStep) + (odd ? swingDelay : 0.0);
+    for (int v = 0; v < kVoices; ++v) {
+        const int step = static_cast<int>(std::max(0LL, absStep) % patterns_.getLength(slot, v));
+        const auto c = patterns_.get(slot, v, step);
+        if (c.velocity == 0) continue;
+        rng_ = rng_ * 1664525u + 1013904223u;
+        if (static_cast<int>((rng_ >> 8) % 100u) >= c.chance) continue;
+        const double delay = c.delay / 128.0;
+        const double room = (odd ? 1.0 - swingDelay : 1.0 + swingDelay) - delay;
+        auto& hit = pendingHits_[static_cast<size_t>(v)];
+        hit = { start + delay, room / c.ratchet, c.ratchet, static_cast<float>(c.velocity) / 127.0f };
+        nextPendingHit_ = std::min(nextPendingHit_, hit.time);
+    }
+}
+
+void MutadrumsAudioProcessor::firePendingHits() {
+    nextPendingHit_ = kNever;
+    for (int v = 0; v < kVoices; ++v) {
+        auto& hit = pendingHits_[static_cast<size_t>(v)];
+        if (hit.left > 0 && clockPos_ >= hit.time) {
+            triggerVoice(v, hit.velocity);
+            hit.time += hit.interval;
+            --hit.left;
+        }
+        if (hit.left > 0) nextPendingHit_ = std::min(nextPendingHit_, hit.time);
+    }
+}
+
+void MutadrumsAudioProcessor::clearPendingHits() {
+    for (auto& hit : pendingHits_) hit.left = 0;
+    nextPendingHit_ = kNever;
+}
+
+bool MutadrumsAudioProcessor::captureToPattern(int bars) {
+    const auto clip = capture_.getLastBars(bars);
+    if (clip.numNotes == 0) return false;
+
+    const int slot = getPatternSlot();
+    const auto before = patterns_.toText(slot);
+    patterns_.clear(slot);
+    for (int v = 0; v < kVoices; ++v) patterns_.setLength(slot, v, bars * 16);
+
+    const double swingDelay = static_cast<double>(pGSwing_->load()) * 0.5;
+    for (const auto* e : clip.sequence) {
+        if (!e->message.isNoteOn() || e->message.getNoteNumber() >= kVoices) continue;
+        const int v = e->message.getNoteNumber();
+        const double position = e->message.getTimeStamp() * 4.0 + 0.001;
+        int step = static_cast<int>(position);
+        double late = position - step - 0.001 - ((step & 1) != 0 ? swingDelay : 0.0);
+        if (late > 0.75) { ++step; late = 0.0; } // played by hand, a little early
+        if (step >= bars * 16) step = 0;
+        auto c = patterns_.get(slot, v, step);
+        if (c.velocity > 0) c.ratchet = juce::jmin(4, c.ratchet + 1);
+        else c.delay = late > 0.02 ? juce::jlimit(0, 127, juce::roundToInt(late * 128.0)) : 0;
+        c.velocity = juce::jmax(c.velocity, static_cast<int>(e->message.getVelocity()));
+        patterns_.set(slot, v, step, c);
+    }
+    setParam(Params::ID::patLock, 1.0f);
+    patternEdited(slot, before);
+    return true;
+}
+
+namespace {
+struct PatternEdit : public juce::UndoableAction {
+    PatternEdit(StepPatterns& p, int s, juce::String b, juce::String a) : patterns(p), slot(s), before(std::move(b)), after(std::move(a)) {}
+    bool perform() override { patterns.fromText(slot, after); return true; }
+    bool undo() override { patterns.fromText(slot, before); return true; }
+    int getSizeInUnits() override { return before.length() + after.length(); }
+    StepPatterns& patterns;
+    const int slot;
+    const juce::String before, after;
+};
+}
+
+void MutadrumsAudioProcessor::patternEdited(int slot, const juce::String& before) {
+    const auto after = patterns_.toText(slot);
+    if (after == before) return;
+    undoManager_.beginNewTransaction("Edit pattern");
+    undoManager_.perform(new PatternEdit(patterns_, slot, before, after));
+    updateHostDisplay(ChangeDetails().withNonParameterStateChanged(true));
+}
+
+MidiCapture::Clip MutadrumsAudioProcessor::getMidiClip(int bars) const {
+    auto clip = capture_.getLastBars(bars);
+    juce::MidiMessageSequence notes;
+    std::array<double, 128> nextStart;
+    nextStart.fill(clip.lengthInBeats);
+    for (int i = clip.sequence.getNumEvents(); --i >= 0;) {
+        const auto& m = clip.sequence.getEventPointer(i)->message;
+        if (!m.isNoteOn() || m.getNoteNumber() >= kVoices) continue;
+        const int note = midiNote_[static_cast<size_t>(m.getNoteNumber())];
+        const double start = m.getTimeStamp();
+        auto& next = nextStart[static_cast<size_t>(note & 127)];
+        const double end = std::max(start + 0.01, std::min(start + 0.25, next));
+        next = start;
+        notes.addEvent(juce::MidiMessage::noteOn(10, note, m.getVelocity()), start);
+        notes.addEvent(juce::MidiMessage::noteOff(10, note), end);
+    }
+    notes.sort();
+    notes.updateMatchedPairs();
+    clip.sequence = notes;
+    return clip;
 }
 
 void MutadrumsAudioProcessor::fireGridsStep(long long absStep) {
     const float x1 = marbles_.getVoltage(0), x2 = marbles_.getVoltage(1), x3 = marbles_.getVoltage(2);
     const float modX = pModGX_->load() * (x1 - 0.5f) * 2.0f;
     const float modY = pModGY_->load() * (x2 - 0.5f) * 2.0f;
-    const float modChaos = pModGChaos_->load() * (x3 - 0.5f) * 2.0f;
-    const float modDens = pModGDens_->load() * (marbles_.getGate(0) ? 0.35f : -0.15f);
+    const float modChaos = pModGChaos_->load() * (x3 - 0.5f) * 2.0f + (fill_ ? 0.3f : 0.0f);
+    const float modDens = pModGDens_->load() * (marbles_.getGate(0) ? 0.35f : -0.15f) + (fill_ ? 0.35f : 0.0f);
 
     grids_.evaluateAt(absStep, modX, modY, modChaos, modDens);
     currentStep.store(grids_.getCurrentStep());
@@ -411,6 +747,8 @@ void MutadrumsAudioProcessor::fireGridsStep(long long absStep) {
 
     for (int k = 0; k < 3; ++k)
         if (grids_.isTriggered(k)) gridsHitCount[static_cast<size_t>(k)].fetch_add(1);
+
+    if (locked_ && !fill_) return; // a fill plays on top of the locked pattern
 
     for (int v = 0; v < kVoices; ++v) {
         const int src = trigSource_[static_cast<size_t>(v)];
@@ -428,6 +766,7 @@ void MutadrumsAudioProcessor::fireMarblesStep(long long absStep) {
         marblesX[static_cast<size_t>(k)].store(marbles_.getVoltage(k));
         if (marbles_.getGate(k)) marblesHitCount[static_cast<size_t>(k)].fetch_add(1);
     }
+    if (locked_) return;
     for (int v = 0; v < kVoices; ++v) {
         const int src = trigSource_[static_cast<size_t>(v)];
         if (src >= TRIG_MARBLES_T1 && src <= TRIG_MARBLES_T3) {
@@ -495,6 +834,7 @@ void MutadrumsAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
                 nextGridsStep_ = static_cast<long long>(std::ceil(clockPos_ - 1.0e-6));
                 nextMarblesStep_ = static_cast<long long>(std::ceil(clockPos_ * marblesRate_ - 1.0e-6));
                 marblesJitterDelay_ = 0.0;
+                clearPendingHits();
             } else {
                 clockPos_ = hostPos; // follow the host exactly, no drift
             }
@@ -503,9 +843,17 @@ void MutadrumsAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
             nextGridsStep_ = 0;
             nextMarblesStep_ = 0;
             marblesJitterDelay_ = 0.0;
+            clearPendingHits();
         }
     }
     wasRunning_ = running;
+    if (!running) clearPendingHits();
+    locked_ = isLocked();
+    if (!locked_) clearPendingHits();
+    fill_ = pFill_->load() > 0.5f;
+    const double blockStart = clockPos_;
+    hits_.clear();
+    currentSample_ = 0;
     clockRunning.store(running);
 
     // LFO (per block is plenty: it is sampled per hit)
@@ -537,12 +885,15 @@ void MutadrumsAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
         const int b = outBus_[static_cast<size_t>(v)];
         route[static_cast<size_t>(v)] = auxL[static_cast<size_t>(b)] != nullptr ? b : 0;
     }
+    const float duckAmount = pDuck_->load();
+    const float duckSmooth = 1.0f - std::exp(-1.0f / (0.002f * static_cast<float>(sampleRate_)));
     float peakL = 0.0f, peakR = 0.0f, pkD = 0.0f, pkR = 0.0f;
 
     auto midiIt = midiMessages.cbegin();
     const auto midiEnd = midiMessages.cend();
 
     for (int n = 0; n < numSamples; ++n) {
+        currentSample_ = n;
         // ---- Sample-accurate MIDI
         while (midiIt != midiEnd && (*midiIt).samplePosition <= n) {
             const auto msg = (*midiIt).getMessage();
@@ -561,8 +912,10 @@ void MutadrumsAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
                 const double swingDelay = (nextGridsStep_ & 1) ? static_cast<double>(swing_) * 0.5 : 0.0;
                 if (clockPos_ < static_cast<double>(nextGridsStep_) + swingDelay) break;
                 fireGridsStep(nextGridsStep_);
+                if (locked_) fireLockedStep(nextGridsStep_);
                 ++nextGridsStep_;
             }
+            if (clockPos_ >= nextPendingHit_) firePendingHits();
             // Marbles (own rate, with humanising jitter)
             const double mPos = clockPos_ * marblesRate_;
             for (int guard = 0; guard < 4; ++guard) {
@@ -576,12 +929,21 @@ void MutadrumsAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
             clockPos_ += inc;
         }
 
+        for (int v = 0; v < kVoices; ++v)
+            if (auto& left = flamLeft_[static_cast<size_t>(v)]; left > 0 && --left == 0) strike(v, flamVelocity_[static_cast<size_t>(v)]);
+
+        // Ducking: a hit on one channel pushes the others down for a moment
+        duckEnv_ *= duckCoef_;
+        if (duckHit_ > 0.0f) { duckEnv_ = std::max(duckEnv_, duckHit_); duckHit_ = 0.0f; }
+        duckGain_ += (1.0f - duckAmount * duckEnv_ - duckGain_) * duckSmooth;
+
         // ---- Voices -> channel strips -> busses
         float sumL = 0.0f, sumR = 0.0f, aux1 = 0.0f, aux2 = 0.0f;
         for (int v = 0; v < kVoices; ++v) {
             const float dry = voices_[static_cast<size_t>(v)].process();
             float l, r, a1, a2;
             channels_[static_cast<size_t>(v)].process(dry, l, r, a1, a2);
+            if (v != duckBy_) { l *= duckGain_; r *= duckGain_; }
             aux1 += a1; aux2 += a2;
             if (const int b = route[static_cast<size_t>(v)]; b > 0) {
                 // Separate outs: post-fader channel, same level as on Main, no master or limiter
@@ -597,8 +959,11 @@ void MutadrumsAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
         reverb_.process(aux2, aux2, rL, rR);
 
         masterGain_ += (masterTarget_ - masterGain_) * 0.001f;
-        float busL = (sumL * 0.65f + dL * 0.7f + rL * 0.7f) * masterGain_;
-        float busR = (sumR * 0.65f + dR * 0.7f + rR * 0.7f) * masterGain_;
+        float busL = sumL * 0.65f + (dL + rL) * 0.7f * duckGain_;
+        float busR = sumR * 0.65f + (dR + rR) * 0.7f * duckGain_;
+        master_.process(busL, busR);
+        busL *= masterGain_;
+        busR *= masterGain_;
 
         // Transparent safety limiter: linear to -1.4 dBFS, soft knee above
         auto softLimit = [](float x) {
@@ -618,11 +983,13 @@ void MutadrumsAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juc
     }
 
     if (running && hostSync && hasPpq) expectedHostPos_ = clockPos_;
+    capture_.record(hits_, numSamples, sampleRate_, bpm_, 4.0, running, blockStart * 0.25);
 
     for (int v = 0; v < kVoices; ++v) {
         channelPeaks_[static_cast<size_t>(v)].store(channels_[static_cast<size_t>(v)].getPeakLevel());
         channelGRs_[static_cast<size_t>(v)].store(channels_[static_cast<size_t>(v)].getGainReductionDB());
     }
+    masterGR_.store(master_.getGainReductionDb());
     masterPeakL_.store(peakL);
     masterPeakR_.store(peakR);
     const float blockDecay = std::exp(-static_cast<float>(numSamples) / (0.3f * static_cast<float>(sampleRate_)));
@@ -639,12 +1006,24 @@ juce::AudioProcessorEditor* MutadrumsAudioProcessor::createEditor() {
 // =====================================================================================
 //  State
 // =====================================================================================
+static juce::Identifier patternProperty(int slot) { return "pattern" + juce::String(slot + 1); }
+
+static juce::String sampleProperty(int voice) { return "sample" + juce::String(voice + 1); }
+
 void MutadrumsAudioProcessor::getStateInformation(juce::MemoryBlock& destData) {
     auto state = apvts_.copyState();
     state.setProperty("presetName", currentPresetName_, nullptr);
     state.setProperty("presetIndex", presetManager_.getCurrentPresetIndex(), nullptr);
     state.setProperty("selectedVoice", selectedVoice.load(), nullptr);
     state.setProperty("stateVersion", 2, nullptr);
+    for (int i = 0; i < StepPatterns::kPatterns; ++i)
+        state.setProperty(patternProperty(i), patterns_.toText(i), nullptr);
+    for (int v = 0; v < kVoices; ++v)
+        if (const auto s = getSample(v)) {
+            state.setProperty(sampleProperty(v), juce::String(s->packed), nullptr);
+            state.setProperty(sampleProperty(v) + "Name", getSampleName(v), nullptr);
+        }
+    if (hasMorphTarget()) state.setProperty("morphTarget", getMorphTarget(), nullptr);
     if (auto xml = state.createXml()) copyXmlToBinary(*xml, destData);
 }
 
@@ -655,6 +1034,22 @@ void MutadrumsAudioProcessor::setStateInformation(const void* data, int sizeInBy
             currentPresetName_ = tree.getProperty("presetName", "Init").toString();
             presetManager_.selectPreset(static_cast<int>(tree.getProperty("presetIndex", 0)));
             selectedVoice.store(juce::jlimit(0, kVoices - 1, static_cast<int>(tree.getProperty("selectedVoice", 0))));
+            for (int i = 0; i < StepPatterns::kPatterns; ++i)
+                patterns_.fromText(i, tree.getProperty(patternProperty(i)).toString());
+            for (int v = 0; v < kVoices; ++v)
+                setSample(v, unpackSample(tree.getProperty(sampleProperty(v) + "Name").toString(), tree.getProperty(sampleProperty(v)).toString()));
+            setMorphTarget(tree.getProperty("morphTarget").toString());
+            for (int v = 0; v < kVoices; ++v) { // don't keep long texts in the parameter tree
+                tree.removeProperty(sampleProperty(v), nullptr);
+                tree.removeProperty(sampleProperty(v) + "Name", nullptr);
+            }
+            tree.removeProperty("morphTarget", nullptr);
+            // A project from an older version has no value for the newer parameters: start those at their default
+            auto newer = Params::newerIds();
+            newer.add(Params::ID::morph);
+            for (const auto& id : newer)
+                if (!tree.getChildWithProperty("id", id).isValid())
+                    if (auto* param = apvts_.getParameter(id)) param->setValueNotifyingHost(param->getDefaultValue());
             apvts_.replaceState(tree);
             return;
         }

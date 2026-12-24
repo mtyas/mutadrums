@@ -34,6 +34,9 @@ namespace ID {
     inline const juce::String gridsDensSD  { "gridsDensSD" };
     inline const juce::String gridsDensHH  { "gridsDensHH" };
     inline const juce::String gridsMode    { "gridsMode" };
+    inline const juce::String patLock      { "patLock" };
+    inline const juce::String patSlot      { "patSlot" };
+    inline const juce::String fill         { "fill" };
     inline const juce::String gridsSwing   { "gridsSwing" };
     inline const juce::String gridsLenBD   { "gridsLenBD" };
     inline const juce::String gridsLenSD   { "gridsLenSD" };
@@ -68,6 +71,13 @@ namespace ID {
     inline const juce::String revPreDelay { "revPreDelay" };
     inline const juce::String revWidth    { "revWidth" };
     inline const juce::String revReturn   { "revReturn" };
+
+    inline const juce::String busGlue     { "busGlue" };
+    inline const juce::String busDrive    { "busDrive" };
+    inline const juce::String duck        { "duck" };
+    inline const juce::String duckRelease { "duckRelease" };
+    inline const juce::String duckBy      { "duckBy" };
+    inline const juce::String morph       { "morph" };
 }
 
 // Per-voice parameter suffixes
@@ -109,6 +119,9 @@ namespace V {
     inline const char* cmpAtk  = "cmpAtk";
     inline const char* cmpRel  = "cmpRel";
     inline const char* cmpMak  = "cmpMakeup";
+
+    inline const char* sample  = "sample";
+    inline const char* flam    = "flam";
 }
 
 inline juce::String vid(int voice, const char* suffix) {
@@ -234,6 +247,15 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout() {
         layout.add(std::move(g));
     }
 
+    // ---- Locked patterns
+    {
+        auto g = std::make_unique<juce::AudioProcessorParameterGroup>("patterns", "Patterns", " | ");
+        g->addChild(toggle(ID::patLock, "Pattern Lock", false));
+        g->addChild(std::make_unique<APC>(juce::ParameterID{ ID::patSlot, 1 }, "Pattern", juce::StringArray{ "A", "B", "C", "D" }, 0));
+        g->addChild(toggle(ID::fill, "Fill", false));
+        layout.add(std::move(g));
+    }
+
     // ---- Marbles
     {
         auto g = std::make_unique<juce::AudioProcessorParameterGroup>("marbles", "Chance", " | ");
@@ -294,7 +316,7 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout() {
             })));
 
         g->addChild(fl(vid(v, V::tune), pre + "Tune", Range(-36.0f, 36.0f, 0.01f), 0.0f,
-                       [](float x, int) { return (x > 0.005f ? "+" : "") + juce::String(x, 1) + " st"; }));
+                       [](float x, int) { return std::abs(x) < 0.05f ? juce::String("0.0 st") : (x > 0.0f ? "+" : "") + juce::String(x, 1) + " st"; }));
         g->addChild(fl(vid(v, V::decay), pre + "Decay", Range(0, 1), 0.5f, pctText));
         g->addChild(fl(vid(v, V::tone), pre + "Tone", Range(0, 1), 0.5f, pctText));
         g->addChild(fl(vid(v, V::chr), pre + "Character", Range(0, 1), 0.5f, pctText));
@@ -347,7 +369,34 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout() {
         layout.add(std::move(g));
     }
 
+    // ---- Added later, so they stay at the end
+    {
+        auto g = std::make_unique<juce::AudioProcessorParameterGroup>("master", "Master", " | ");
+        g->addChild(fl(ID::busGlue, "Master Glue", Range(0, 1), 0.0f, pctText));
+        g->addChild(fl(ID::busDrive, "Master Drive", Range(0, 1), 0.0f, pctText));
+        g->addChild(fl(ID::duck, "Duck Amount", Range(0, 1), 0.0f, pctText));
+        g->addChild(fl(ID::duckRelease, "Duck Release", skewed(30.0f, 1000.0f, 180.0f), 180.0f, msText));
+        juce::StringArray channels;
+        for (int v = 0; v < kNumVoices; ++v) channels.add("Ch" + juce::String(v + 1));
+        g->addChild(std::make_unique<APC>(juce::ParameterID{ ID::duckBy, 1 }, "Duck By", channels, 0));
+        g->addChild(fl(ID::morph, "Morph", Range(0, 1), 0.0f, pctText));
+        for (int v = 0; v < kNumVoices; ++v) {
+            const juce::String pre = "Ch" + juce::String(v + 1) + " ";
+            g->addChild(toggle(vid(v, V::sample), pre + "Sample On", false));
+            g->addChild(fl(vid(v, V::flam), pre + "Flam", Range(0.0f, 60.0f, 0.1f), 0.0f,
+                           [](float x, int) { return x < 0.05f ? juce::String("Off") : msText(x, 0); }));
+        }
+        layout.add(std::move(g));
+    }
+
     return layout;
+}
+
+// Parameters newer than the first preset format. Presets and projects without them get the defaults.
+inline juce::StringArray newerIds() {
+    juce::StringArray ids { ID::busGlue, ID::busDrive, ID::duck, ID::duckRelease, ID::duckBy };
+    for (int v = 0; v < kNumVoices; ++v) { ids.add(vid(v, V::sample)); ids.add(vid(v, V::flam)); }
+    return ids;
 }
 
 } // namespace Params

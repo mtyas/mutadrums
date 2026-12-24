@@ -27,6 +27,9 @@
 |---|---|
 | 🗺️ **Topo patterns** | Drag across a topographic map of drum grooves, or switch to Euclidean rhythms. Density, chaos and swing for each lane, and a 32-step preview of what will play. |
 | 🎲 **Chance randomness** | Three gate streams and three random voltages, with Déjà-Vu looping. Use them to trigger voices or to push the Topo map around. |
+| 🎧 **Your own samples** | Drop audio files on the pads. They are saved inside projects and presets. |
+| 🎚️ **Master and morph** | Glue, drive and kick ducking for the whole kit, and one knob that moves between two versions of it. |
+| 🔒 **Capture and edit** | Keep the last bars you heard, then edit them step by step with levels, ratchets, chance and delay. Or drag them straight into your DAW as MIDI. |
 | 🥁 **12 drum engines** | 808 and 909-style kicks and snares, hats, a modal resonator, a clap, a pulse kick, a resonant snare, a metal cymbal and an additive bell. |
 | 🎛️ **Channel strip per voice** | 3-band EQ you can **drag directly on the curve**, Tape/Tube/Clip drive, compressor, pan, sends, mute and solo. |
 | 🔀 **Separate outputs** | Main plus **7 extra stereo outs**. Send any voice to its own DAW mixer channel. |

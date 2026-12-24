@@ -88,6 +88,8 @@ Everything about the selected voice.
 | **Tune** | Pitch, ±36 semitones |
 | **Decay** | Length of the sound |
 | **Tone / Character** | Engine-specific; their labels change with the engine |
+| **Flam** | A soft stroke first, then the main hit this much later (up to 60 ms). Off at 0. |
+| **SAMPLE / LOAD** | Your own sample in place of the engine (see [Samples](#samples)) |
 | **Output panel** | Level, pan, delay send, reverb send, and the **Output** selector (see [Separate outputs](separate-outputs.md)) |
 
 ### Engines
@@ -106,6 +108,17 @@ Everything about the selected voice.
 | Resonant Snare | Noise Tone | Snappy | Dual resonators and noise |
 | Metal Cymbal | Colour | Noise | Six detuned metallic oscillators |
 | Additive Bell | Brightness | Inharmonic | Additive inharmonic partials |
+
+### Samples
+
+Drop an audio file on a pad or on the VOICE page, or press **LOAD**. Mutadrums reads WAV, AIFF, FLAC, OGG and MP3, uses the first 20 seconds, and mixes stereo down to mono, because every channel is mono until its pan knob.
+
+- **Tune** changes the speed and pitch together.
+- **Decay** at 100% plays the sample to its end. Lower values fade it out sooner.
+- **Tone** cuts highs below 50% and lows above it.
+- **Start** skips into the sample. Modulate it with *Random* so no two hits are the same.
+
+**SAMPLE** switches between the sample and the engine. The audio is stored inside your project and presets, so they don't need the original file.
 
 ## Modulation
 
@@ -148,6 +161,35 @@ All eight channels side by side. Each strip has **EQ / DRV / CMP** insert switch
 - **Reverb:** an 8-line feedback delay network. **Decay** is set as a real RT60 (0.3–12 s), plus Brightness, Pre-delay and Width. It cannot run away into feedback.
 
 Both show a live picture of the echo pattern or decay.
+
+- **Master:** works on everything that plays through the Main output. **Glue** compresses the whole kit gently and makes up the level. **Drive** rounds the peaks.
+- **Duck:** each hit on the **Duck by** channel, usually the kick, pushes the other channels and the effects down, and **Release** sets how long they take to come back. It works even when that channel is muted, so a silent channel can pump the rest.
+
+### Morph
+
+Two versions of a kit on one knob:
+
+1. Press **Set target** to remember the knobs as they are.
+2. Change the sound. At **Morph** 0% you hear the knobs, at 100% the target.
+3. Automate Morph for builds, breakdowns and slow changes.
+
+**Swap** exchanges the two and **Clear** forgets the target. Every knob takes part except tempo and master volume. Engines, triggers, notes and switches don't change. The target is saved in projects and presets.
+
+## STEPS page: locked patterns
+
+Topo and Chance never stop inventing. When they play something you want to keep, press **1 bar**, **2 bars** or **4 bars** next to CAPTURE LAST. The hits you just heard go into the current pattern (A to D), and **LOCK** turns on so the pattern plays in place of the generators. Press LOCK again to go back to them.
+
+- **Click** an empty step for a hit, or a hit to remove it. **Drag up or down** for its level, or sideways to paint.
+- **Right-click** a hit for ratchets (up to four hits in the step), chance and delay.
+- **STEPS** sets the length of each lane, from 1 to 64. Lanes of different lengths drift against each other.
+- **FOLLOW** shows the bar that is playing.
+- **FILL** makes the generators busier. On a locked pattern it plays them on top. Automate it for the end of a phrase.
+
+Patterns are saved with your project, not with presets, so you can try other kits on the same pattern.
+
+### Drag MIDI
+
+Drag the **DRAG MIDI** tile into your DAW to drop the last bars as a MIDI clip, with each voice on its own note. Click the tile to choose the number of bars or to save a `.mid` file.
 
 ## MIDI
 

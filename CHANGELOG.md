@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- **Step page.** Four patterns (A to D) of eight lanes. Each lane has its own length of up to 64 steps, and each step has its own level, ratchet, chance and delay. Edits can be undone and are saved with the project.
+- **Capture.** Keep the last 1, 2 or 4 bars that Topo and Chance played as a pattern you can edit. **LOCK** plays that pattern in place of the generators.
+- **Drag MIDI.** Drag the last bars into your DAW as a MIDI clip, with each voice on its own note. Click the tile to choose the number of bars or to save a file.
+- **Fill.** A switch, which can be automated, for busier patterns. On a locked pattern it plays the generators on top.
+- **Your own samples.** Drop a WAV, AIFF, FLAC, OGG or MP3 file on a pad, or use **LOAD** on the VOICE page. The sample plays in place of the engine and is saved inside projects and presets.
+- **Flam.** Each voice can play a soft stroke up to 60 ms before the main hit.
+- **Master section.** Glue compression, saturation, and ducking: one channel, usually the kick, pushes the others down on every hit.
+- **Morph.** Store a second version of the kit and move between the two with one knob. It can be automated.
+- **Tests.** Build with `-DMUTADRUMS_BUILD_TESTS=ON` and run `MutadrumsTests`.
+
 ## 2.1.0: Mutadrums
 
 First public release, under the new name.
