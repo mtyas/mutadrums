@@ -141,16 +141,17 @@ void MainView::resized() {
 //  Editor
 // =====================================================================================
 MutadrumsAudioProcessorEditor::MutadrumsAudioProcessorEditor(MutadrumsAudioProcessor& p)
-    : AudioProcessorEditor(&p), view_(p) {
+    : AudioProcessorEditor(&p), proc_(p), view_(p) {
     setLookAndFeel(&lnf_);
     addAndMakeVisible(view_);
     tooltips_.setLookAndFeel(&lnf_);
 
+    const int width = p.editorWidth.load(); // read first: setResizeLimits calls resized(), which stores the size
     setResizable(true, true);
     const double ratio = static_cast<double>(MainView::kWidth) / MainView::kHeight;
     setResizeLimits(930, 600, 2480, 1600);
     if (auto* c = getConstrainer()) c->setFixedAspectRatio(ratio);
-    setSize(MainView::kWidth, MainView::kHeight);
+    setSize(width, juce::roundToInt(width / ratio));
     startTimerHz(30);
 }
 
@@ -163,6 +164,7 @@ MutadrumsAudioProcessorEditor::~MutadrumsAudioProcessorEditor() {
 void MutadrumsAudioProcessorEditor::paint(juce::Graphics& g) { g.fillAll(Theme::bg); }
 
 void MutadrumsAudioProcessorEditor::resized() {
+    proc_.editorWidth.store(getWidth());
     const float scale = static_cast<float>(getWidth()) / static_cast<float>(MainView::kWidth);
     view_.setBounds(0, 0, MainView::kWidth, MainView::kHeight);
     view_.setTransform(juce::AffineTransform::scale(scale));

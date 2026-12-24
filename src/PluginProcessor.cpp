@@ -1015,6 +1015,7 @@ void MutadrumsAudioProcessor::getStateInformation(juce::MemoryBlock& destData) {
     state.setProperty("presetName", currentPresetName_, nullptr);
     state.setProperty("presetIndex", presetManager_.getCurrentPresetIndex(), nullptr);
     state.setProperty("selectedVoice", selectedVoice.load(), nullptr);
+    state.setProperty("editorWidth", editorWidth.load(), nullptr);
     state.setProperty("stateVersion", 2, nullptr);
     for (int i = 0; i < StepPatterns::kPatterns; ++i)
         state.setProperty(patternProperty(i), patterns_.toText(i), nullptr);
@@ -1034,6 +1035,7 @@ void MutadrumsAudioProcessor::setStateInformation(const void* data, int sizeInBy
             currentPresetName_ = tree.getProperty("presetName", "Init").toString();
             presetManager_.selectPreset(static_cast<int>(tree.getProperty("presetIndex", 0)));
             selectedVoice.store(juce::jlimit(0, kVoices - 1, static_cast<int>(tree.getProperty("selectedVoice", 0))));
+            editorWidth.store(juce::jlimit(930, 2480, static_cast<int>(tree.getProperty("editorWidth", editorWidth.load()))));
             for (int i = 0; i < StepPatterns::kPatterns; ++i)
                 patterns_.fromText(i, tree.getProperty(patternProperty(i)).toString());
             for (int v = 0; v < kVoices; ++v)

@@ -16,7 +16,8 @@ using APVTS = juce::AudioProcessorValueTreeState;
 
 // =====================================================================================
 //  Knob — label on top, rotary in the middle, live value underneath.
-//  Double-click resets to default, drag for coarse, Shift/Ctrl-drag for fine.
+//  Double-click resets to default, drag for coarse, Shift-drag for fine. Click the value to type one,
+//  right-click for a menu.
 // =====================================================================================
 class Knob : public juce::Component, private juce::Slider::Listener {
 public:
@@ -29,11 +30,12 @@ public:
         slider.setVelocityBasedMode(false);
         slider.setPopupDisplayEnabled(false, false, nullptr);
         slider.addListener(this);
+        slider.addMouseListener(this, false);
         setAccent(accentColour);
         setBipolar(bipolar);
         addAndMakeVisible(slider);
     }
-    ~Knob() override { slider.removeListener(this); }
+    ~Knob() override { slider.removeMouseListener(this); slider.removeListener(this); }
 
     void attach(APVTS& state, const juce::String& paramID, juce::UndoManager* um = nullptr) {
         attachment_.reset();
@@ -78,7 +80,11 @@ public:
             g.drawFittedText(label_.toUpperCase(), r.removeFromTop(14), juce::Justification::centred, 1, 0.8f);
         }
         if (showValue_) {
-            g.setColour(slider.isMouseOverOrDragging() ? Theme::text : Theme::textDim.brighter(0.2f));
+            if (overValue_ && isEnabled()) {
+                g.setColour(Theme::outline);
+                g.fillRoundedRectangle(getLocalBounds().removeFromBottom(14).reduced(getWidth() > 60 ? 8 : 1, 0).toFloat(), 3.0f);
+            }
+            g.setColour(overValue_ || slider.isMouseOverOrDragging() ? Theme::text : Theme::textDim.brighter(0.2f));
             g.setFont(Theme::value());
             g.drawFittedText(slider.getTextFromValue(slider.getValue()), r.removeFromBottom(14),
                              juce::Justification::centred, 1, 0.8f);
@@ -87,7 +93,67 @@ public:
 
     void enablementChanged() override { slider.setEnabled(isEnabled()); repaint(); }
 
+    void mouseMove(const juce::MouseEvent& e) override { setOverValue(e.eventComponent == this && showValue_ && e.y >= getHeight() - 14); }
+    void mouseExit(const juce::MouseEvent&) override { setOverValue(false); }
+    void mouseDown(const juce::MouseEvent& e) override {
+        if (e.mods.isPopupMenu()) showMenu();
+        else if (e.eventComponent == &slider) slider.setMouseDragSensitivity(e.mods.isShiftDown() ? 1600 : 220);
+    }
+    void mouseUp(const juce::MouseEvent& e) override {
+        if (overValue_ && isEnabled() && !e.mods.isPopupMenu() && !e.mouseWasDraggedSinceMouseDown()) typeValue();
+    }
+
+    void typeValue() {
+        editor_ = std::make_unique<juce::TextEditor>();
+        editor_->setJustification(juce::Justification::centred);
+        editor_->setFont(Theme::value());
+        editor_->setBorder({ 0, 0, 0, 0 });
+        editor_->setIndents(1, 0);
+        editor_->setText(slider.getTextFromValue(slider.getValue()), false);
+        addAndMakeVisible(*editor_);
+        editor_->setBounds(getLocalBounds().removeFromBottom(16));
+        const auto finish = [safe = juce::Component::SafePointer<Knob>(this)](bool use) {
+            if (safe == nullptr || safe->editor_ == nullptr) return;
+            const auto text = safe->editor_->getText().trim();
+            if (use && text.isNotEmpty() && text != safe->slider.getTextFromValue(safe->slider.getValue())) {
+                juce::Slider::ScopedDragNotification gesture(safe->slider);
+                safe->slider.setValue(safe->slider.getValueFromText(text), juce::sendNotificationSync);
+            }
+            juce::MessageManager::callAsync([safe] { if (safe != nullptr) safe->editor_.reset(); }); // it is still calling us
+        };
+        editor_->onReturnKey = [finish] { finish(true); };
+        editor_->onFocusLost = [finish] { finish(true); };
+        editor_->onEscapeKey = [finish] { finish(false); };
+        editor_->selectAll();
+        editor_->grabKeyboardFocus();
+    }
+
 private:
+    void showMenu() {
+        if (!isEnabled()) return;
+        juce::PopupMenu m;
+        m.addSectionHeader(param_ != nullptr ? param_->getName(64) : label_);
+        m.addItem(1, "Reset to " + slider.getTextFromValue(slider.getDoubleClickReturnValue()));
+        m.addItem(2, "Type a value...");
+        m.setLookAndFeel(&getLookAndFeel());
+        m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this), [safe = juce::Component::SafePointer<Knob>(this)](int r) {
+            if (safe == nullptr) return;
+            if (r == 1) {
+                juce::Slider::ScopedDragNotification gesture(safe->slider);
+                safe->slider.setValue(safe->slider.getDoubleClickReturnValue(), juce::sendNotificationSync);
+            }
+            if (r == 2) safe->typeValue();
+        });
+    }
+    void setOverValue(bool b) {
+        if (b == overValue_) return;
+        overValue_ = b;
+        setMouseCursor(b ? juce::MouseCursor::IBeamCursor : juce::MouseCursor::NormalCursor);
+        repaint();
+    }
+
+    std::unique_ptr<juce::TextEditor> editor_;
+    bool overValue_{ false };
     void sliderValueChanged(juce::Slider*) override { repaint(); }
     void sliderDragStarted(juce::Slider*) override { repaint(); }
     void sliderDragEnded(juce::Slider*) override { repaint(); }
@@ -97,6 +163,91 @@ private:
     float lastMod_{ 0.0f };
     juce::AudioProcessorParameter* param_{ nullptr };
     std::unique_ptr<juce::SliderParameterAttachment> attachment_;
+};
+
+// =====================================================================================
+//  DragGraph — a picture with one handle that turns two parameters. Drag anywhere in it:
+//  sideways for one, up and down for the other. Shift: finely. Double-click: defaults.
+// =====================================================================================
+class DragGraph : public juce::Component, public juce::SettableTooltipClient {
+public:
+    DragGraph(APVTS& s, juce::UndoManager* um) : state_(s), um_(um) {
+        setMouseCursor(juce::MouseCursor::UpDownLeftRightResizeCursor);
+        setRepaintsOnMouseActivity(true);
+    }
+
+    void setTargets(const juce::String& acrossId, const juce::String& upId, bool acrossReversed = false) {
+        if (acrossId == ids_[0] && upId == ids_[1]) return;
+        ids_ = { acrossId, upId };
+        reversed_ = acrossReversed;
+        dragging_ = false;
+        for (size_t i = 0; i < 2; ++i) {
+            params_[i] = dynamic_cast<juce::RangedAudioParameter*>(state_.getParameter(ids_[i]));
+            atts_[i] = std::make_unique<juce::ParameterAttachment>(*params_[i], [this](float) { changed(); }, um_);
+        }
+        changed();
+    }
+    void setColour(juce::Colour c) { colour_ = c; repaint(); }
+
+    void mouseDown(const juce::MouseEvent& e) override {
+        if (params_[0] == nullptr || e.mods.isPopupMenu() || !isEnabled()) return;
+        dragging_ = true;
+        last_ = e.position;
+        for (size_t i = 0; i < 2; ++i) { at_[i] = params_[i]->getValue(); atts_[i]->beginGesture(); }
+    }
+    void mouseDrag(const juce::MouseEvent& e) override {
+        if (!dragging_) return;
+        const float speed = e.mods.isShiftDown() ? 0.15f : 1.0f;
+        const float moved[2] = { (e.position.x - last_.x) / travel().x * (reversed_ ? -1.0f : 1.0f), (last_.y - e.position.y) / travel().y };
+        for (size_t i = 0; i < 2; ++i) {
+            at_[i] = juce::jlimit(0.0f, 1.0f, at_[i] + speed * moved[i]);
+            atts_[i]->setValueAsPartOfGesture(params_[i]->convertFrom0to1(at_[i]));
+        }
+        last_ = e.position;
+    }
+    void mouseUp(const juce::MouseEvent&) override {
+        if (!dragging_) return;
+        dragging_ = false;
+        for (auto& a : atts_) a->endGesture();
+    }
+    void mouseDoubleClick(const juce::MouseEvent&) override {
+        for (size_t i = 0; i < 2; ++i)
+            if (params_[i] != nullptr && isEnabled()) atts_[i]->setValueAsCompleteGesture(params_[i]->convertFrom0to1(params_[i]->getDefaultValue()));
+    }
+
+protected:
+    virtual void changed() { repaint(); }
+    virtual juce::Point<float> travel() const { return { static_cast<float>(getWidth()), static_cast<float>(getHeight()) }; } // pixels for the whole range
+    float value(const juce::String& id) const { return state_.getRawParameterValue(id)->load(); }
+    bool lit() const { return isEnabled() && isMouseOverOrDragging(); }
+    void drawHandle(juce::Graphics& g, juce::Point<float> p) const {
+        p = { juce::jlimit(7.0f, getWidth() - 7.0f, p.x), juce::jlimit(7.0f, getHeight() - 7.0f, p.y) };
+        g.setColour(colour_.withAlpha(lit() ? 0.4f : 0.2f));
+        g.fillEllipse(p.x - 8.0f, p.y - 8.0f, 16.0f, 16.0f);
+        g.setColour(Theme::well);
+        g.fillEllipse(p.x - 5.0f, p.y - 5.0f, 10.0f, 10.0f);
+        g.setColour(lit() ? juce::Colours::white : colour_.brighter(0.3f));
+        g.fillEllipse(p.x - 3.5f, p.y - 3.5f, 7.0f, 7.0f);
+    }
+    /** "Decay 50%   Tune +2.0 st" while the mouse is here */
+    void drawReadout(juce::Graphics& g, juce::Rectangle<float> area, juce::Justification j = juce::Justification::topRight) const {
+        if (!lit() || params_[0] == nullptr) return;
+        g.setFont(Theme::font(10.5f, true));
+        g.setColour(Theme::text);
+        g.drawText(names_[0] + " " + params_[0]->getCurrentValueAsText() + "   " + names_[1] + " " + params_[1]->getCurrentValueAsText(), area, j);
+    }
+
+    APVTS& state_;
+    juce::UndoManager* um_;
+    std::array<juce::String, 2> names_, ids_;
+    juce::Colour colour_{ Theme::accent };
+
+private:
+    std::array<juce::RangedAudioParameter*, 2> params_{};
+    std::array<std::unique_ptr<juce::ParameterAttachment>, 2> atts_;
+    std::array<float, 2> at_{};
+    juce::Point<float> last_;
+    bool reversed_{ false }, dragging_{ false };
 };
 
 // =====================================================================================

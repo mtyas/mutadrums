@@ -377,6 +377,40 @@ static void testOldProject() {
     check(s.get(ID::busGlue) < 0.001f && s.get(Params::vid(2, Params::V::flam)) < 0.001f, "An older project opens with the new controls off");
 }
 
+static void testTypedValues() {
+    Rig r;
+    int wrong = 0;
+    for (auto* param : r.p.getParameters())
+        for (const float at : { 0.0f, 0.21f, 0.5f, 0.83f, 1.0f }) {
+            const auto text = param->getText(at, 64);
+            const float back = param->getValueForText(text);
+            if (param->getText(back, 64) != text && std::abs(back - at) > 0.012f) {
+                if (++wrong < 5) std::cout << "  " << param->getName(64) << ": " << text << " became " << param->getText(back, 64) << std::endl;
+            }
+        }
+    check(wrong == 0, "Every value can be typed the way it is shown");
+    check(std::abs(r.p.getAPVTS().getParameter(ID::gridsChaos)->getValueForText("50%") - 0.5f) < 0.006f, "50% is half, not all");
+}
+
+static void testEditor() {
+    Rig r;
+    std::unique_ptr<juce::AudioProcessorEditor> e(r.p.createEditor());
+    check(e->getWidth() == 1240, "The window opens at full size");
+    e->setSize(1550, 1000);
+    juce::MemoryBlock state;
+    r.p.getStateInformation(state);
+    e.reset();
+    Rig s;
+    s.p.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
+    e.reset(s.p.createEditor());
+    check(e->getWidth() == 1550 && e->getHeight() == 1000, "The window keeps its size with the project");
+    for (const float scale : { 0.75f, 1.0f, 2.0f }) {
+        e->setSize(juce::roundToInt(1240 * scale), juce::roundToInt(800 * scale));
+        const auto shot = e->createComponentSnapshot(e->getLocalBounds());
+        check(shot.getWidth() == e->getWidth(), "The window draws");
+    }
+}
+
 int main() {
     const juce::ScopedJuceInitialiser_GUI init;
     testPatternText();
@@ -389,6 +423,8 @@ int main() {
     testMaster();
     testMorph();
     testOldProject();
+    testTypedValues();
+    testEditor();
     std::cout << passed << " passed, " << failed << " failed" << std::endl;
     return failed == 0 ? 0 : 1;
 }
