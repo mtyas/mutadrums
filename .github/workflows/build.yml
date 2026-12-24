@@ -69,13 +69,13 @@ jobs:
 
       - name: Build
         shell: bash
-        run: cmake --build build --config Release --parallel --target Mutadrums_CLAP Mutadrums_VST3 Mutadrums_Standalone MutadrumsTests
+        run: .github/scripts/run.sh cmake --build build --config Release --parallel 4 --target Mutadrums_CLAP Mutadrums_VST3 Mutadrums_Standalone MutadrumsTests
 
       - name: Test
         shell: bash
         run: |
           tests=$(find build -type f \( -name MutadrumsTests -o -name MutadrumsTests.exe \) | head -1)
-          "$tests"
+          .github/scripts/run.sh "$tests"
 
       - name: Sign for local use (macOS)
         if: runner.os == 'macOS'

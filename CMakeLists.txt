@@ -95,6 +95,10 @@ if(MUTADRUMS_BUILD_TESTS)
     target_include_directories(MutadrumsTests PRIVATE $<TARGET_PROPERTY:Mutadrums,INCLUDE_DIRECTORIES>)
     target_compile_definitions(MutadrumsTests PRIVATE $<TARGET_PROPERTY:Mutadrums,COMPILE_DEFINITIONS>)
     target_link_libraries(MutadrumsTests PRIVATE Mutadrums)
+    # Windows gives a program 1 MB of stack, macOS and Linux 8 MB. The tests keep whole plugins there
+    if(MSVC)
+        target_link_options(MutadrumsTests PRIVATE /STACK:8388608)
+    endif()
 endif()
 
 # Build CLAP target alongside VST3 and Standalone
