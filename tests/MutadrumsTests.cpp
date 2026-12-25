@@ -431,6 +431,7 @@ static void testEditor() {
         const auto shot = e->createComponentSnapshot(e->getLocalBounds());
         check(shot.getWidth() == e->getWidth(), "The window draws");
     }
+    e.reset(); // before its plugin, which is destroyed first here because it was made last
 }
 
 int main() {
