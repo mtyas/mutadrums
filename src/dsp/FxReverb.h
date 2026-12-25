@@ -102,6 +102,10 @@ public:
 
         if (preDelay_.empty()) { outL = outR = 0.0f; return; }
 
+        // Nothing going in or ringing for a second (longer than the pre-delay and every line): rest
+        if (std::max(std::abs(inL), std::abs(inR)) > 1.0e-7f) quiet_ = 0;
+        if (static_cast<float>(quiet_) > sampleRate_) { outL = outR = 0.0f; return; }
+
         // 1. Input high-pass (one-pole, ~120 Hz)
         float x = 0.5f * (inL + inR);
         hpState_ += hpCoeff_ * (x - hpState_);
@@ -122,7 +126,7 @@ public:
 
         // 4. Read all lines (modulated, linear interpolation), damp, apply decay gain
         float y[kNumLines];
-        float sum = 0.0f;
+        float sum = 0.0f, loudest = 0.0f;
         for (int i = 0; i < kNumLines; ++i) {
             lfoPhase_[i] += lfoInc_[i];
             if (lfoPhase_[i] >= 1.0f) lfoPhase_[i] -= 1.0f;
@@ -133,7 +137,9 @@ public:
             damp_[i] += dampCoeff_ * (v - damp_[i]);
             y[i] = damp_[i] * lineGain_[i];
             sum += y[i];
+            loudest = std::max(loudest, std::abs(y[i]));
         }
+        quiet_ = loudest > 1.0e-7f ? 0 : quiet_ + 1;
 
         // 5. Householder feedback matrix: A = I - (2/N) * 1*1^T  (orthogonal, energy-preserving)
         const float h = sum * (2.0f / kNumLines);
@@ -229,6 +235,7 @@ private:
     float dampCoeff_{ 0.5f };
     float hpCoeff_{ 0.02f };
     float hpState_{ 0.0f };
+    int quiet_{ 0 }; // samples without sound
 
     float width_{ 0.85f };
     float returnTarget_{ 0.3f };

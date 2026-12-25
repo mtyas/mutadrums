@@ -97,6 +97,10 @@ public:
 
         returnSmoothed_ += (returnTarget_ - returnSmoothed_) * 0.002f;
 
+        // Nothing going in or coming round for as long as the longest delay: rest
+        if (std::max(std::abs(inL), std::abs(inR)) > 1.0e-7f) quiet_ = 0;
+        if (quiet_ > bufL_.size()) { outL = outR = 0.0f; return; }
+
         // Start a crossfade to a new delay time when the target moves
         if (xfade_ >= 1.0f && std::abs(targetDelay_ - curDelay_) > 1.0f) {
             nextDelay_ = targetDelay_;
@@ -127,6 +131,7 @@ public:
         hpR_ += hpCoeff_ * (lpR2_ - hpR_);
         float eL = lpL2_ - hpL_;
         float eR = lpR2_ - hpR_;
+        quiet_ = std::max(std::abs(eL), std::abs(eR)) > 1.0e-7f ? 0 : quiet_ + 1;
 
         // Soft saturation (unity gain for small signals, bounded for large)
         const float drv = 1.0f + tape_ * 2.0f;
@@ -200,6 +205,7 @@ private:
 
     std::vector<float> bufL_, bufR_;
     size_t writePos_{ 0 };
+    size_t quiet_{ 0 }; // samples without sound
 
     float lpCoeff_{ 0.5f }, hpCoeff_{ 0.01f };
     float lpL1_{ 0 }, lpL2_{ 0 }, lpR1_{ 0 }, lpR2_{ 0 }, hpL_{ 0 }, hpR_{ 0 };

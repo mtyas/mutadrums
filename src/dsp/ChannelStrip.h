@@ -261,6 +261,16 @@ public:
         float s = drySample;
 
         if (eqMoving_ && ++eqCounter_ >= kEqBlock) { eqCounter_ = 0; stepEQ(); }
+        if (std::abs(s) > 1.0e-7f) quiet_ = 0;
+        if (static_cast<float>(quiet_) > sampleRate_) { // nothing for a second: rest
+            gainL_ += smoothCoeff_ * (targetGainL_ - gainL_);
+            gainR_ += smoothCoeff_ * (targetGainR_ - gainR_);
+            send1_ += smoothCoeff_ * (send1Target_ - send1_);
+            send2_ += smoothCoeff_ * (send2Target_ - send2_);
+            peakLevel_ *= meterDecay_;
+            outL = outR = aux1Out = aux2Out = 0.0f;
+            return;
+        }
         if (eqOn_) {
             s = eqLow_.process(s);
             s = eqMid_.process(s);
@@ -282,6 +292,7 @@ public:
         s *= (driveOn_ ? driveTrim_ : 1.0f);
 
         if (compOn_) s = compressor_.process(s);
+        quiet_ = std::abs(s) > 1.0e-7f || getGainReductionDB() > 0.0f ? 0 : quiet_ + 1;
 
         gainL_ += smoothCoeff_ * (targetGainL_ - gainL_);
         gainR_ += smoothCoeff_ * (targetGainR_ - gainR_);
@@ -373,6 +384,7 @@ private:
     float targetGainL_{ 0.0f }, targetGainR_{ 0.0f }, gainL_{ 0.0f }, gainR_{ 0.0f };
     float send1Target_{ 0.0f }, send2Target_{ 0.0f }, send1_{ 0.0f }, send2_{ 0.0f };
     float faderGain_{ 0.0f };
+    int quiet_{ 0 }; // samples without sound
     float peakLevel_{ 0.0f };
 };
 

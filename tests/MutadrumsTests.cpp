@@ -360,6 +360,28 @@ static void testMorph() {
     check(r.p.hasMorphTarget(), "Undo brings it back");
 }
 
+// Voices, channels and effects stop working once they have rung out: the next hit must sound as it did
+static void testRest() {
+    Rig r;
+    r.host.playing = false;
+    const auto hit = [&r] {
+        float peak = 0.0f, tail = 0.0f;
+        for (int i = 0; i < 100; ++i) {
+            juce::MidiBuffer midi;
+            if (i == 0) midi.addEvent(juce::MidiMessage::noteOn(1, 36, 1.0f), 0);
+            r.p.processBlock(r.buffer, midi);
+            (i < 20 ? peak : tail) = std::max(i < 20 ? peak : tail, r.buffer.getMagnitude(0, Rig::kBlock));
+        }
+        return std::pair { peak, tail };
+    };
+    const auto first = hit();
+    r.play(60.0); // half a minute of nothing
+    check(r.buffer.getMagnitude(0, Rig::kBlock) == 0.0f, "Nothing sounds after half a minute");
+    const auto second = hit();
+    check(first.first > 0.05f && std::abs(second.first / first.first - 1.0f) < 0.1f, "A hit after a long rest is as loud as the first");
+    check(second.second > 0.0f && std::abs(second.second / first.second - 1.0f) < 0.3f, "and rings the same");
+}
+
 static void testOldProject() {
     Rig r;
     juce::MemoryBlock state;
@@ -422,6 +444,7 @@ int main() {
     testFlam();
     testMaster();
     testMorph();
+    testRest();
     testOldProject();
     testTypedValues();
     testEditor();
