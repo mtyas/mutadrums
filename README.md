@@ -31,6 +31,7 @@
 | 🎚️ **Master and morph** | Glue, drive and kick ducking for the whole kit, and one knob that moves between two versions of it. |
 | 🔒 **Capture and edit** | Keep the last bars you heard, then edit them step by step with levels, ratchets, chance and delay. Or drag them straight into your DAW as MIDI. |
 | 🥁 **12 drum engines** | 808 and 909-style kicks and snares, hats, a modal resonator, a clap, a pulse kick, a resonant snare, a metal cymbal and an additive bell. |
+| 🖱️ **Pictures you can drag** | The hit itself, the EQ, the drive, the compressor, the echoes and the reverb tail are drawn from the real settings. Drag them and the knobs follow. |
 | 🎛️ **Channel strip per voice** | 3-band EQ you can **drag directly on the curve**, Tape/Tube/Clip drive, compressor, pan, sends, mute and solo. |
 | 🔀 **Separate outputs** | Main plus **7 extra stereo outs**. Send any voice to its own DAW mixer channel. |
 | 🌊 **Per-hit modulation** | Three slots per voice: Chance, velocity, random, LFO or bar ramp, sampled fresh on every hit. |
@@ -40,6 +41,11 @@
 
 <p align="center">
   <img src="docs/images/mixer-page.png" alt="Mutadrums, MIXER page with per-channel output selectors" width="100%">
+</p>
+
+<p align="center">
+  <img src="docs/images/steps-page.png" alt="Mutadrums, STEPS page with a captured two-bar pattern" width="49%">
+  <img src="docs/images/effects-page.png" alt="Mutadrums, EFFECTS page with the echoes and the reverb tail" width="49%">
 </p>
 
 ## 🚀 Quick start

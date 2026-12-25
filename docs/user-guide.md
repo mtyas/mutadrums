@@ -12,6 +12,7 @@
 - [Channel strip: EQ, drive, compressor](#channel-strip-eq-drive-compressor)
 - [MIXER page](#mixer-page)
 - [EFFECTS page](#effects-page)
+- [STEPS page](#steps-page-locked-patterns)
 - [MIDI](#midi)
 - [Tips and shortcuts](#tips-and-shortcuts)
 
@@ -27,9 +28,15 @@ Mutadrums has eight voices. Each voice has:
 2. an **engine**: what it sounds like (one of 12 drum models),
 3. a **channel strip**: EQ, drive, compressor, level, pan, delay and reverb sends, and an output.
 
-The left of the window holds the two pattern generators. The right holds the pads and three pages: **VOICE**, **MIXER** and **EFFECTS**.
+The left of the window holds the two pattern generators. The right holds the pads and four pages: **VOICE**, **MIXER**, **EFFECTS** and **STEPS**.
 
-The window is resizable from its bottom-right corner, and the whole layout scales.
+The window is resizable from its bottom-right corner, and the whole layout scales. The size is saved with your project.
+
+### Knobs and pictures
+
+- Drag a knob up or down. Hold **Shift** for fine steps and **double-click** to reset it.
+- Every knob shows its value. **Click the value** to type one, or **right-click** the knob to type or reset it.
+- The pictures on the VOICE and EFFECTS pages are drawn from the settings, and you can **drag in them**. Shift and double-click work there too.
 
 ## Header
 
@@ -78,6 +85,8 @@ One pad per voice. Click a pad to **select** it and **hear** it. Each pad shows 
 ## VOICE page
 
 Everything about the selected voice.
+
+The **picture of the hit** is made by the voice's own engine with its current settings. Drag it sideways for **Decay** and up or down for **Tune**.
 
 | Control | What it does |
 |---|---|
@@ -143,11 +152,11 @@ A low shelf, a peaking mid and a high shelf.
 
 ### Drive
 
-**Tape** (smooth, odd harmonics), **Tube** (asymmetric, even harmonics) or **Clip** (hard and punchy). **Tone** darkens below 50% and adds presence above it. **Trim** compensates the level.
+**Tape** (smooth, odd harmonics), **Tube** (asymmetric, even harmonics) or **Clip** (hard and punchy). **Tone** darkens below 50% and adds presence above it. **Trim** compensates the level. The picture shows what Drive does to a plain wave: drag up for more Drive and sideways for its Tone.
 
 ### Compressor
 
-Threshold, ratio, attack, release and makeup gain, with a gain-reduction meter. It is off by default; switch it on with its **ON** chip.
+Threshold, ratio, attack, release and makeup gain, with a gain-reduction meter. It is off by default; switch it on with its **ON** chip. The picture shows the level in against the level out, with a bright dot for the drum that plays now: drag sideways for the threshold, and down for a higher ratio.
 
 ## MIXER page
 
@@ -157,10 +166,12 @@ All eight channels side by side. Each strip has **EQ / DRV / CMP** insert switch
 
 ## EFFECTS page
 
+![EFFECTS page](images/effects-page.png)
+
 - **Delay:** tempo-synced divisions or free time in ms, Feedback, Tone, Ping-Pong (how much the echoes bounce left and right) and Tape (wow and warmth). Filtering sits inside the feedback loop, so each repeat gets darker.
 - **Reverb:** an 8-line feedback delay network. **Decay** is set as a real RT60 (0.3–12 s), plus Brightness, Pre-delay and Width. It cannot run away into feedback.
 
-Both show a live picture of the echo pattern or decay.
+Both have a picture you can drag. In the echoes, drag up or down for the feedback and sideways for how far they bounce left and right. In the reverb tail, drag sideways for the decay and up or down for the brightness.
 
 - **Master:** works on everything that plays through the Main output. **Glue** compresses the whole kit gently and makes up the level. **Drive** rounds the peaks.
 - **Duck:** each hit on the **Duck by** channel, usually the kick, pushes the other channels and the effects down, and **Release** sets how long they take to come back. It works even when that channel is muted, so a silent channel can pump the rest.
@@ -176,6 +187,8 @@ Two versions of a kit on one knob:
 **Swap** exchanges the two and **Clear** forgets the target. Every knob takes part except tempo and master volume. Engines, triggers, notes and switches don't change. The target is saved in projects and presets.
 
 ## STEPS page: locked patterns
+
+![STEPS page](images/steps-page.png)
 
 Topo and Chance never stop inventing. When they play something you want to keep, press **1 bar**, **2 bars** or **4 bars** next to CAPTURE LAST. The hits you just heard go into the current pattern (A to D), and **LOCK** turns on so the pattern plays in place of the generators. Press LOCK again to go back to them.
 
@@ -203,7 +216,7 @@ MIDI notes and pad clicks always play a voice, whatever its trigger, and MIDI is
 
 ## Tips and shortcuts
 
-- **Double-click** any knob to reset it.
+- **Double-click** any knob to reset it, hold **Shift** to turn it finely, and **click its value** to type one.
 - **Ctrl/Cmd + Z** undoes, **Ctrl/Cmd + Shift + Z** or **Ctrl + Y** redoes.
 - Hover over anything for a tooltip.
 - Start from the **Init Kit** preset for a blank kit, or from a factory preset in a style you like.

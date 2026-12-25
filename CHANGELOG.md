@@ -10,6 +10,9 @@
 - **Flam.** Each voice can play a soft stroke up to 60 ms before the main hit.
 - **Master section.** Glue compression, saturation, and ducking: one channel, usually the kick, pushes the others down on every hit.
 - **Morph.** Store a second version of the kit and move between the two with one knob. It can be automated.
+- **Pictures you can drag.** The VOICE page draws one hit of the selected voice with its own engine; drag it for Decay and Tune. The drive, the compressor, the echoes and the reverb tail can be dragged too, like the EQ.
+- **Clearer controls.** Calmer colours, values you can click and type, a right-click menu on every knob, fine steps with Shift, and percentages that can also be typed in your DAW. The window size is saved with the project.
+- **Lighter on the CPU.** Silent voices and effects rest.
 - **Tests.** Build with `-DMUTADRUMS_BUILD_TESTS=ON` and run `MutadrumsTests`.
 
 ## 2.1.0: Mutadrums
