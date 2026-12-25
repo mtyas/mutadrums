@@ -59,6 +59,8 @@ public:
     // ---- Parameters / presets (call from the message thread)
     juce::AudioProcessorValueTreeState& getAPVTS() { return apvts_; }
     juce::UndoManager& getUndoManager() { return undoManager_; }
+    /** Takes back the last change. Changes made with the controls are only recorded a moment later, so record them first */
+    bool undoLastChange() { apvts_.copyState(); return undoManager_.undo(); }
     PresetManager& getPresetManager() { return presetManager_; }
 
     void loadPreset(int index);

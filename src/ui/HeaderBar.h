@@ -34,7 +34,7 @@ public:
         next_.onClick = [this] { step(+1); };
         presetName_.onClick = [this] { if (onBrowse) onBrowse(false); };
         save_.onClick = [this] { if (onBrowse) onBrowse(true); };
-        undo_.onClick = [this] { proc_.getUndoManager().undo(); };
+        undo_.onClick = [this] { proc_.undoLastChange(); };
         redo_.onClick = [this] { proc_.getUndoManager().redo(); };
 
         run_.attach(s, Params::ID::run, um);

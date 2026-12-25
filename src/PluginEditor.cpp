@@ -90,7 +90,7 @@ bool MainView::keyPressed(const juce::KeyPress& key) {
     const auto mods = key.getModifiers();
     if (mods.isCommandDown() && key.getKeyCode() == 'Z') {
         if (mods.isShiftDown()) proc_.getUndoManager().redo();
-        else proc_.getUndoManager().undo();
+        else proc_.undoLastChange();
         return true;
     }
     if (mods.isCommandDown() && key.getKeyCode() == 'Y') {
