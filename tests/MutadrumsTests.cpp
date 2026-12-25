@@ -7,6 +7,7 @@
 // License, or (at your option) any later version. See the LICENSE file for details.
 
 #include "PluginEditor.h"
+#include "UndoTest.h"
 #include <iostream>
 
 using namespace Mutadrums;
@@ -449,6 +450,7 @@ int main() {
     testOldProject();
     testTypedValues();
     testEditor();
+    check(testUndoStraightAfterChange<MutadrumsAudioProcessor>() == 0, "Undo takes back the change just made");
     std::cout << passed << " passed, " << failed << " failed" << std::endl;
     return failed == 0 ? 0 : 1;
 }
