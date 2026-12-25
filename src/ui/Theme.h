@@ -23,22 +23,22 @@ inline const juce::Colour outlineHi { 0xff3a4150 };
 inline const juce::Colour text      { 0xffe7e9ee };
 inline const juce::Colour textDim   { 0xff8a92a3 };
 inline const juce::Colour textFaint { 0xff5a6170 };
-inline const juce::Colour accent    { 0xffffb547 };
-inline const juce::Colour mod       { 0xff48d6c3 };
-inline const juce::Colour danger    { 0xffff5d5d };
-inline const juce::Colour ok        { 0xff6ee787 };
+inline const juce::Colour accent    { 0xffe1b169 };
+inline const juce::Colour mod       { 0xff66d2c4 };
+inline const juce::Colour danger    { 0xffe17070 };
+inline const juce::Colour ok        { 0xff75d889 };
 
 inline juce::Colour voice(int i) {
-    static const juce::uint32 c[8] = { 0xffff6b5b, 0xffffa94d, 0xffffd43b, 0xff9be36d,
-                                       0xff3fd5b6, 0xff4dabf7, 0xff9d7bff, 0xfff783c6 };
+    static const juce::uint32 c[8] = { 0xffe17a6f, 0xffe1a86b, 0xffe1c665, 0xff9bd774,
+                                       0xff63d2bb, 0xff6aaade, 0xff957ae1, 0xffde7db5 };
     return juce::Colour(c[(i % 8 + 8) % 8]);
 }
 inline juce::Colour gridsInst(int i) {
-    static const juce::uint32 c[3] = { 0xffff6b5b, 0xffffa94d, 0xffffd43b };
+    static const juce::uint32 c[3] = { 0xffe17a6f, 0xffe1a86b, 0xffe1c665 };
     return juce::Colour(c[juce::jlimit(0, 2, i)]);
 }
 inline juce::Colour marblesT(int i) {
-    static const juce::uint32 c[3] = { 0xff4dabf7, 0xff9d7bff, 0xff3fd5b6 };
+    static const juce::uint32 c[3] = { 0xff6aaade, 0xff957ae1, 0xff63d2bb };
     return juce::Colour(c[juce::jlimit(0, 2, i)]);
 }
 
@@ -259,19 +259,19 @@ public:
         auto r = b.getLocalBounds().toFloat().reduced(0.5f);
         const bool on = b.getToggleState();
         juce::Colour onCol = b.findColour(juce::TextButton::buttonOnColourId);
-        juce::Colour c = on ? onCol : base;
+        juce::Colour c = on ? panel.interpolatedWith(onCol, over ? 0.32f : 0.24f) : base;
         if (over && !on) c = c.brighter(0.08f);
         if (down) c = c.darker(0.1f);
         g.setColour(c);
         g.fillRoundedRectangle(r, juce::jmin(6.0f, r.getHeight() * 0.5f));
-        g.setColour(on ? onCol.brighter(0.2f) : outline);
+        g.setColour(on ? onCol.withAlpha(0.75f) : outline);
         g.drawRoundedRectangle(r, juce::jmin(6.0f, r.getHeight() * 0.5f), 1.0f);
     }
 
     void drawButtonText(juce::Graphics& g, juce::TextButton& b, bool, bool) override {
         const auto f = getTextButtonFont(b, b.getHeight());
         g.setFont(f);
-        g.setColour(b.findColour(b.getToggleState() ? juce::TextButton::textColourOnId : juce::TextButton::textColourOffId)
+        g.setColour((b.getToggleState() ? b.findColour(juce::TextButton::buttonOnColourId).interpolatedWith(text, 0.4f) : b.findColour(juce::TextButton::textColourOffId))
                         .withMultipliedAlpha(b.isEnabled() ? 1.0f : 0.45f));
         g.drawFittedText(b.getButtonText(), b.getLocalBounds().reduced(3, 1), juce::Justification::centred, 1, 0.6f);
     }

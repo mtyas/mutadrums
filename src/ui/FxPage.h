@@ -13,9 +13,14 @@
 namespace Mutadrums {
 
 // Echo-train picture: bars above the line = left, below = right
-class DelayViz : public juce::Component {
+class DelayViz : public DragGraph {
 public:
-    DelayViz(MutadrumsAudioProcessor& p) : proc_(p) { setInterceptsMouseClicks(false, false); }
+    DelayViz(MutadrumsAudioProcessor& p) : DragGraph(p.getAPVTS(), &p.getUndoManager()), proc_(p) {
+        names_ = { "Ping-Pong", "Feedback" };
+        colour_ = Theme::marblesT(0);
+        setTargets(Params::ID::dlyPingPong, Params::ID::dlyFeedback);
+        setTooltip("Drag up and down for the repeats, sideways for how far they bounce left and right.\nShift: finely. Double-click: back to the default.");
+    }
     void paint(juce::Graphics& g) override {
         auto r = getLocalBounds().toFloat();
         Theme::wellBox(g, r);
@@ -53,6 +58,9 @@ public:
             const float nr = fb * ((1.0f - w) * R + w * L);
             L = nl; R = nr;
         }
+        const float first = fb * juce::jmax(1.0f - w, w); // the handle rides the second echo
+        drawHandle(g, { a.getX() + 14.0f + 2.0f * spacing + 2.0f, mid - half * first });
+        drawReadout(g, a, juce::Justification::bottomRight);
         g.setColour(Theme::text);
         g.setFont(Theme::font(12.0f, true));
         g.drawText(Params::msText(ms, 0), a.removeFromTop(16.0f), juce::Justification::centredRight);
@@ -62,9 +70,14 @@ private:
 };
 
 // Decay-envelope picture for the reverb
-class ReverbViz : public juce::Component {
+class ReverbViz : public DragGraph {
 public:
-    ReverbViz(MutadrumsAudioProcessor& p) : proc_(p) { setInterceptsMouseClicks(false, false); }
+    ReverbViz(MutadrumsAudioProcessor& p) : DragGraph(p.getAPVTS(), &p.getUndoManager()), proc_(p) {
+        names_ = { "Decay", "Brightness" };
+        colour_ = Theme::marblesT(1);
+        setTargets(Params::ID::revDecay, Params::ID::revBright);
+        setTooltip("Drag sideways for the length, up and down for the brightness.\nShift: finely. Double-click: back to the default.");
+    }
     void paint(juce::Graphics& g) override {
         auto r = getLocalBounds().toFloat();
         Theme::wellBox(g, r);
@@ -74,15 +87,17 @@ public:
         const float bright = s.getRawParameterValue(Params::ID::revBright)->load();
         const float pre = s.getRawParameterValue(Params::ID::revPreDelay)->load() * 0.001f;
         const float width = s.getRawParameterValue(Params::ID::revWidth)->load();
-        const float span = juce::jmax(1.5f, (rt + pre) * 1.15f);
+        const float span = 13.0f;
+        const auto xAt = [&](float t) { return a.getX() + a.getWidth() * std::pow(juce::jlimit(0.0f, 1.0f, t / span), 0.45f); };
 
         // second gridlines
         g.setColour(Theme::outline);
         g.setFont(Theme::font(9.5f));
-        const float stepS = span > 8.0f ? 2.0f : (span > 3.0f ? 1.0f : 0.5f);
-        for (float t = stepS; t < span; t += stepS) {
-            const float x = a.getX() + a.getWidth() * t / span;
-            g.drawVerticalLine(juce::roundToInt(x), a.getY(), a.getBottom());
+        for (const float t : { 0.1f, 0.5f, 1.0f, 2.0f, 4.0f, 8.0f }) {
+            g.setColour(Theme::outline);
+            g.drawVerticalLine(juce::roundToInt(xAt(t)), a.getY(), a.getBottom());
+            g.setColour(Theme::textFaint);
+            g.drawText(juce::String(t, t < 1.0f ? 1 : 0) + " s", juce::Rectangle<float>(xAt(t) + 3.0f, a.getBottom() - 11.0f, 30.0f, 10.0f), juce::Justification::left);
         }
 
         auto envelope = [&](float spread) {
@@ -90,11 +105,11 @@ public:
             p.startNewSubPath(a.getX(), a.getBottom());
             const int n = 160;
             for (int i = 0; i <= n; ++i) {
-                const float t = span * i / n;
+                const float t = span * std::pow(static_cast<float>(i) / n, 1.0f / 0.45f);
                 float db = -60.0f;
                 if (t >= pre) db = -60.0f * (t - pre) / rt;
                 const float h = juce::jlimit(0.0f, 1.0f, (db + 60.0f) / 60.0f) * (1.0f - spread);
-                p.lineTo(a.getX() + a.getWidth() * t / span, a.getBottom() - h * a.getHeight());
+                p.lineTo(xAt(t), a.getBottom() - h * a.getHeight());
             }
             p.lineTo(a.getRight(), a.getBottom());
             p.closeSubPath();
@@ -107,7 +122,9 @@ public:
         g.fillPath(envelope(0.18f * width));
         g.setColour(Theme::text);
         g.setFont(Theme::font(12.0f, true));
-        g.drawText("RT60  " + juce::String(rt, 1) + " s", a.removeFromTop(16.0f), juce::Justification::centredRight);
+        drawHandle(g, { xAt(pre + rt * 0.7f), a.getBottom() - 0.3f * a.getHeight() });
+        if (lit()) drawReadout(g, a);
+        else g.drawText("RT60  " + juce::String(rt, 1) + " s", a.removeFromTop(16.0f), juce::Justification::centredRight);
     }
 private:
     MutadrumsAudioProcessor& proc_;
@@ -228,7 +245,7 @@ public:
             auto a = dlyArea_.reduced(12, 0);
             auto head = a.removeFromTop(34);
             sync_.setBounds(head.removeFromRight(64).reduced(0, 6));
-            delayViz_.setBounds(a.removeFromTop(170));
+            delayViz_.setBounds(a.removeFromTop(a.getHeight() - 240));
             a.removeFromTop(14);
             auto row = a.removeFromTop(98);
             const int w = row.getWidth() / 3;
@@ -246,7 +263,7 @@ public:
         {
             auto a = revArea_.reduced(12, 0);
             a.removeFromTop(34);
-            reverbViz_.setBounds(a.removeFromTop(170));
+            reverbViz_.setBounds(a.removeFromTop(a.getHeight() - 240));
             a.removeFromTop(14);
             auto row = a.removeFromTop(98);
             const int w = row.getWidth() / 3;

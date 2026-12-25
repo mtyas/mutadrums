@@ -360,6 +360,28 @@ static void testMorph() {
     check(r.p.hasMorphTarget(), "Undo brings it back");
 }
 
+// Voices, channels and effects stop working once they have rung out: the next hit must sound as it did
+static void testRest() {
+    Rig r;
+    r.host.playing = false;
+    const auto hit = [&r] {
+        float peak = 0.0f, tail = 0.0f;
+        for (int i = 0; i < 100; ++i) {
+            juce::MidiBuffer midi;
+            if (i == 0) midi.addEvent(juce::MidiMessage::noteOn(1, 36, 1.0f), 0);
+            r.p.processBlock(r.buffer, midi);
+            (i < 20 ? peak : tail) = std::max(i < 20 ? peak : tail, r.buffer.getMagnitude(0, Rig::kBlock));
+        }
+        return std::pair { peak, tail };
+    };
+    const auto first = hit();
+    r.play(60.0); // half a minute of nothing
+    check(r.buffer.getMagnitude(0, Rig::kBlock) == 0.0f, "Nothing sounds after half a minute");
+    const auto second = hit();
+    check(first.first > 0.05f && std::abs(second.first / first.first - 1.0f) < 0.1f, "A hit after a long rest is as loud as the first");
+    check(second.second > 0.0f && std::abs(second.second / first.second - 1.0f) < 0.3f, "and rings the same");
+}
+
 static void testOldProject() {
     Rig r;
     juce::MemoryBlock state;
@@ -377,6 +399,41 @@ static void testOldProject() {
     check(s.get(ID::busGlue) < 0.001f && s.get(Params::vid(2, Params::V::flam)) < 0.001f, "An older project opens with the new controls off");
 }
 
+static void testTypedValues() {
+    Rig r;
+    int wrong = 0;
+    for (auto* param : r.p.getParameters())
+        for (const float at : { 0.0f, 0.21f, 0.5f, 0.83f, 1.0f }) {
+            const auto text = param->getText(at, 64);
+            const float back = param->getValueForText(text);
+            if (param->getText(back, 64) != text && std::abs(back - at) > 0.012f) {
+                if (++wrong < 5) std::cout << "  " << param->getName(64) << ": " << text << " became " << param->getText(back, 64) << std::endl;
+            }
+        }
+    check(wrong == 0, "Every value can be typed the way it is shown");
+    check(std::abs(r.p.getAPVTS().getParameter(ID::gridsChaos)->getValueForText("50%") - 0.5f) < 0.006f, "50% is half, not all");
+}
+
+static void testEditor() {
+    Rig r;
+    std::unique_ptr<juce::AudioProcessorEditor> e(r.p.createEditor());
+    check(e->getWidth() == 1240, "The window opens at full size");
+    e->setSize(1550, 1000);
+    juce::MemoryBlock state;
+    r.p.getStateInformation(state);
+    e.reset();
+    Rig s;
+    s.p.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
+    e.reset(s.p.createEditor());
+    check(e->getWidth() == 1550 && e->getHeight() == 1000, "The window keeps its size with the project");
+    for (const float scale : { 0.75f, 1.0f, 2.0f }) {
+        e->setSize(juce::roundToInt(1240 * scale), juce::roundToInt(800 * scale));
+        const auto shot = e->createComponentSnapshot(e->getLocalBounds());
+        check(shot.getWidth() == e->getWidth(), "The window draws");
+    }
+    e.reset(); // before its plugin, which is destroyed first here because it was made last
+}
+
 int main() {
     const juce::ScopedJuceInitialiser_GUI init;
     testPatternText();
@@ -388,7 +445,10 @@ int main() {
     testFlam();
     testMaster();
     testMorph();
+    testRest();
     testOldProject();
+    testTypedValues();
+    testEditor();
     std::cout << passed << " passed, " << failed << " failed" << std::endl;
     return failed == 0 ? 0 : 1;
 }

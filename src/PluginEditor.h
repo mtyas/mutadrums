@@ -66,6 +66,7 @@ public:
 private:
     void timerCallback() override;
 
+    MutadrumsAudioProcessor& proc_;
     Theme::LookAndFeel lnf_;
     MainView view_;
     juce::TooltipWindow tooltips_{ this, 600 };

@@ -172,7 +172,7 @@ using Range = juce::NormalisableRange<float>;
 
 inline juce::String dbText(float v, int) {
     if (v <= -59.5f) return "-inf";
-    return juce::String(v, 1) + " dB";
+    return juce::String(std::abs(v) < 0.05f ? 0.0f : v, 1) + " dB";
 }
 inline juce::String pctText(float v, int) { return juce::String(juce::roundToInt(v * 100.0f)) + "%"; }
 inline juce::String bipolarPctText(float v, int) {
@@ -203,11 +203,57 @@ inline Range skewed(float lo, float hi, float centre) {
     return r;
 }
 
+/** The number in a text such as "1.20 kHz", "L35" or "-inf". `ms`: seconds are turned into milliseconds. */
+inline double numberIn(const juce::String& text, bool ms) {
+    const auto t = text.trim().toLowerCase();
+    if (t.contains("inf") || t == "off") return -1.0e9;
+    double v = t.retainCharacters("0123456789.-+").upToFirstOccurrenceOf("..", false, false).getDoubleValue();
+    if (t.contains("k")) v *= 1000.0;
+    if (ms && t.contains("s") && !t.contains("ms")) v *= 1000.0;
+    if (t.startsWith("l") || t.startsWith("dark")) v = -v;
+    return v;
+}
+
+/** Reads back what `toText` writes, so that typing "50%", "1.2 kHz" or "L20" does what it says. */
+inline std::function<float(const juce::String&)> readBack(std::function<juce::String(float, int)> toText, juce::NormalisableRange<float> range) {
+    return [toText = std::move(toText), range](const juce::String& text) {
+        const bool ms = toText(range.start, 32).contains("ms");
+        const double wanted = numberIn(text, ms);
+        const auto shown = [&](double at) { return numberIn(toText(range.convertFrom0to1(static_cast<float>(at)), 32), ms); };
+        // Rounding makes the text a staircase: find where the step that says this begins and ends
+        const auto edge = [&](bool upper) {
+            double lo = 0.0, hi = 1.0;
+            for (int i = 0; i < 26; ++i) {
+                const double mid = 0.5 * (lo + hi), v = shown(mid);
+                if (upper ? v <= wanted + 1.0e-6 : v < wanted - 1.0e-6) lo = mid; else hi = mid;
+            }
+            return 0.5 * (lo + hi);
+        };
+        if (wanted <= shown(0.0)) return range.start;
+        if (wanted >= shown(1.0)) return range.end;
+        return range.snapToLegalValue(range.convertFrom0to1(static_cast<float>(0.5 * (edge(false) + edge(true)))));
+    };
+}
+
+/** Reads "C#2", "Db2" or a plain note number. `middleCOctave` is the octave that middle C is written with. */
+inline int noteFromText(const juce::String& text, int middleCOctave = 3) {
+    const auto t = text.trim().toLowerCase();
+    if (t.isEmpty()) return 60;
+    if (t.contains("(")) return t.fromFirstOccurrenceOf("(", false, false).getIntValue();
+    const int letter = juce::String("c d ef g a b").indexOfChar(t[0]);
+    if (letter < 0 || t[0] == ' ') return juce::jlimit(0, 127, t.getIntValue());
+    int note = letter;
+    auto rest = t.substring(1);
+    if (rest.startsWithChar('#')) { ++note; rest = rest.substring(1); }
+    else if (rest.startsWithChar('b')) { --note; rest = rest.substring(1); }
+    return juce::jlimit(0, 127, note + 12 * (rest.getIntValue() + 5 - middleCOctave));
+}
+
 inline std::unique_ptr<APF> fl(const juce::String& id, const juce::String& name, Range r, float def,
                                std::function<juce::String(float, int)> toText = nullptr,
                                const juce::String& label = {}) {
     auto attrs = juce::AudioParameterFloatAttributes().withLabel(label);
-    if (toText) attrs = attrs.withStringFromValueFunction(std::move(toText));
+    if (toText) attrs = attrs.withValueFromStringFunction(readBack(toText, r)).withStringFromValueFunction(std::move(toText));
     return std::make_unique<APF>(juce::ParameterID{ id, 1 }, name, r, def, attrs);
 }
 
@@ -313,7 +359,7 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout() {
         g->addChild(std::make_unique<API>(juce::ParameterID{ vid(v, V::note), 1 }, pre + "MIDI Note", 0, 127, kDefaultNotes[v],
             juce::AudioParameterIntAttributes().withStringFromValueFunction([](int n, int) {
                 return juce::MidiMessage::getMidiNoteName(n, true, true, 3) + " (" + juce::String(n) + ")";
-            })));
+            }).withValueFromStringFunction([](const juce::String& t) { return noteFromText(t); })));
 
         g->addChild(fl(vid(v, V::tune), pre + "Tune", Range(-36.0f, 36.0f, 0.01f), 0.0f,
                        [](float x, int) { return std::abs(x) < 0.05f ? juce::String("0.0 st") : (x > 0.0f ? "+" : "") + juce::String(x, 1) + " st"; }));

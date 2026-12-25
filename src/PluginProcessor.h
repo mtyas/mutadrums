@@ -83,6 +83,7 @@ public:
     static bool canLoad(const juce::File& file);
     bool loadSample(int voice, const juce::File& file); // false if the file can't be read
     juce::String getSampleName(int voice) const;
+    SampleSlot::Ptr getSample(int voice) const;
     bool isPlayingSample(int voice) const { return vp_[static_cast<size_t>(voice)].sample->load() > 0.5f && getSample(voice) != nullptr; }
     // What the voice sounds like, for labels: the sample's name or the engine's
     juce::String getVoiceName(int voice, bool shortName) const {
@@ -102,6 +103,7 @@ public:
     // ---- GUI -> audio
     void triggerVoiceManual(int voiceIndex);
     std::atomic<int> selectedVoice{ 0 };
+    std::atomic<int> editorWidth{ 1240 }; // of the window, saved with the project
 
     // ---- Audio -> GUI (all lock-free)
     std::atomic<int> currentStep{ 0 };                   // Grids 0..31
@@ -152,7 +154,6 @@ private:
     static SampleSlot::Ptr makeSample(juce::AudioFormatReader& reader, const juce::String& name);
     static SampleSlot::Ptr unpackSample(const juce::String& name, const juce::String& packed);
     void setSample(int voice, SampleSlot::Ptr sample);
-    SampleSlot::Ptr getSample(int voice) const;
     void editMorphTarget(const juce::String& name, const juce::String& after);
     struct SampleEdit;
     struct MorphEdit;

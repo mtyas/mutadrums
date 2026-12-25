@@ -181,6 +181,7 @@ public:
         choking_ = false;
         modOffsets_.fill(0.0f);
         dirty_ = true;
+        quiet_ = 0;
     }
 
     void setSeed(uint32_t seed) { rng_ = seed * 2654435761u + 12345u; }
@@ -214,6 +215,7 @@ public:
         chokeGain_ = 1.0f;
         choking_ = false;
         lastVelocity_ = velocity;
+        quiet_ = 0;
         triggerEngine(velocity);
     }
 
@@ -224,8 +226,10 @@ public:
 
     inline float process() {
         if (dirty_) updateEffective();
+        if (static_cast<float>(quiet_) > sampleRate_) return 0.0f; // rang out a second ago: rest until the next hit
 
         float s = renderEngine();
+        quiet_ = sampleOn_ || std::abs(s) > 1.0e-7f ? 0 : quiet_ + 1; // a sample may have silence in the middle
         if (choking_) {
             chokeGain_ -= chokeStep_;
             if (chokeGain_ <= 0.0f) {
@@ -362,6 +366,7 @@ private:
     float lastVelocity_{ 1.0f };
     uint32_t rng_{ 0x1234567u };
 
+    int quiet_{ 0 }; // samples without sound
     float chokeGain_{ 1.0f };
     float chokeStep_{ 0.005f };
     bool choking_{ false };
