@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.2.0
 
 - **Step page.** Four patterns (A to D) of eight lanes. Each lane has its own length of up to 64 steps, and each step has its own level, ratchet, chance and delay. Edits can be undone and are saved with the project.
 - **Capture.** Keep the last 1, 2 or 4 bars that Topo and Chance played as a pattern you can edit. **LOCK** plays that pattern in place of the generators.
