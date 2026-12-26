@@ -16,6 +16,16 @@
 
 namespace Mutadrums {
 
+/** Moves a file to the bin. On Linux, JUCE does so only if there is a bin, and an account that never threw anything away has none yet */
+inline bool moveToBin(const juce::File& file)
+{
+   #if JUCE_LINUX
+    if (! juce::File("~/.Trash").isDirectory())
+        juce::File("~/.local/share/Trash/files").createDirectory();
+   #endif
+    return file.moveToTrash();
+}
+
 class PresetManager {
 public:
     PresetManager() {
@@ -202,7 +212,7 @@ public:
                 auto dir = getUserPresetsDirectory();
                 juce::String safeName = juce::File::createLegalFileName(presets_[index].name);
                 auto file = dir.getChildFile(safeName + ".json");
-                if (file.existsAsFile() && !file.moveToTrash()) return false;
+                if (file.existsAsFile() && !moveToBin(file)) return false;
                 const auto key = keyOf(presets_[index]);
                 favourites_.rename(key, {});
                 recent_.rename(key, {});
