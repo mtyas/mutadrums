@@ -7,6 +7,7 @@
 // License, or (at your option) any later version. See the LICENSE file for details.
 
 #pragma once
+#include "PresetKeys.h"
 #include <juce_core/juce_core.h>
 #include <vector>
 #include <string>
@@ -21,11 +22,33 @@ public:
         reloadAllPresets();
     }
 
+    // The browser's groups: everything, favourites, last used, your own, or a category. The arrows and Random stay in the chosen one
+    static constexpr const char* kEverything = "All";
+    static constexpr const char* kFavourites = "Favourites";
+    static constexpr const char* kLastUsed = "Last used";
+    static constexpr const char* kOwn = "Your presets";
+    static juce::String keyOf(const PresetData& p) { return juce::String(p.isFactory ? "" : "own:") + juce::String(p.category) + "/" + juce::String(p.name); }
+    const std::string& getGroup() const { return group_; }
+    void setGroup(const std::string& g) { group_ = g; }
+    bool isFavourite(int index) const { return favourites_.contains(keyOf(presets_[static_cast<size_t>(index)])); }
+    void toggleFavourite(int index) { favourites_.toggle(keyOf(presets_[static_cast<size_t>(index)])); }
+    // Call when a preset has been loaded by hand
+    void noteUsed(int index) { recent_.toFront(keyOf(presets_[static_cast<size_t>(index)])); }
+
+    // The preset the arrows lead to, or -1
+    int stepIndex(int direction) const { return PresetKeys::step(shownOrAll(), currentPresetIndex_, direction); }
+    int randomIndex() const { return PresetKeys::random(shownOrAll(), currentPresetIndex_); }
+
     void reloadAllPresets() {
+        favourites_.read(); // another window may have changed them
+        recent_.read();
+        const auto current = juce::isPositiveAndBelow(currentPresetIndex_, static_cast<int>(presets_.size())) ? keyOf(getCurrentPreset()) : juce::String();
         presets_ = FactoryPresets::getFactoryPresets();
         for (auto& fp : presets_) fp.isFactory = true;
         loadUserPresetsFromDisk();
         rebuildCategories();
+        for (size_t i = 0; i < presets_.size(); ++i)
+            if (keyOf(presets_[i]) == current) currentPresetIndex_ = static_cast<int>(i);
         if (currentPresetIndex_ >= static_cast<int>(presets_.size())) {
             currentPresetIndex_ = 0;
         }
@@ -48,28 +71,25 @@ public:
         }
     }
 
-    void selectNextPreset() {
-        if (!presets_.empty()) {
-            currentPresetIndex_ = (currentPresetIndex_ + 1) % static_cast<int>(presets_.size());
-        }
-    }
-
-    void selectPreviousPreset() {
-        if (!presets_.empty()) {
-            currentPresetIndex_ = (currentPresetIndex_ - 1 + static_cast<int>(presets_.size())) % static_cast<int>(presets_.size());
-        }
-    }
-
     const std::vector<std::string>& getCategories() const { return categories_; }
 
     std::vector<int> getIndicesForCategory(const std::string& category, const juce::String& filterText = "") const {
         std::vector<int> indices;
         juce::String filterLower = filterText.toLowerCase().trim();
 
-        for (size_t i = 0; i < presets_.size(); ++i) {
-            const auto& p = presets_[i];
-            bool categoryMatch = (category == "All" || p.category == category);
-            if (!categoryMatch) continue;
+        std::vector<int> group;
+        if (category == kLastUsed) {
+            for (const auto& key : recent_.get())
+                for (size_t i = 0; i < presets_.size(); ++i)
+                    if (keyOf(presets_[i]) == key) { group.push_back(static_cast<int>(i)); break; }
+        } else {
+            for (size_t i = 0; i < presets_.size(); ++i)
+                if (category == kEverything || (category == kFavourites ? isFavourite(static_cast<int>(i)) : category == kOwn ? !presets_[i].isFactory : presets_[i].category == category))
+                    group.push_back(static_cast<int>(i));
+        }
+
+        for (const int i : group) {
+            const auto& p = presets_[static_cast<size_t>(i)];
 
             if (filterLower.isEmpty()) {
                 indices.push_back(static_cast<int>(i));
@@ -78,6 +98,7 @@ public:
                 juce::String author(p.author);
                 juce::String desc(p.description);
                 if (name.toLowerCase().contains(filterLower) ||
+                    juce::String(p.category).toLowerCase().contains(filterLower) ||
                     author.toLowerCase().contains(filterLower) ||
                     desc.toLowerCase().contains(filterLower)) {
                     indices.push_back(static_cast<int>(i));
@@ -103,6 +124,7 @@ public:
     void loadUserPresetsFromDisk() {
         auto dir = getUserPresetsDirectory();
         auto files = dir.findChildFiles(juce::File::findFiles, false, "*.json");
+        files.sort();
         for (const auto& file : files) {
             juce::String jsonContent = file.loadFileAsString();
             auto parsed = juce::JSON::parse(jsonContent);
@@ -138,7 +160,9 @@ public:
             // Update in-memory presets
             bool replaced = false;
             for (size_t i = 0; i < presets_.size(); ++i) {
-                if (!presets_[i].isFactory && presets_[i].name == preset.name && presets_[i].category == preset.category) {
+                if (!presets_[i].isFactory && juce::File::createLegalFileName(presets_[i].name) == juce::File::createLegalFileName(preset.name)) { // the same file
+                    favourites_.rename(keyOf(presets_[i]), keyOf(preset));
+                    recent_.rename(keyOf(presets_[i]), keyOf(preset));
                     presets_[i] = preset;
                     currentPresetIndex_ = static_cast<int>(i);
                     replaced = true;
@@ -150,9 +174,25 @@ public:
                 currentPresetIndex_ = static_cast<int>(presets_.size()) - 1;
             }
             rebuildCategories();
+            noteUsed(currentPresetIndex_);
             return true;
         }
         return false;
+    }
+
+    bool ownPresetExists(const juce::String& name) const {
+        return getUserPresetsDirectory().getChildFile(juce::File::createLegalFileName(name.trim()) + ".json").existsAsFile();
+    }
+
+    // For projects: by name, since saving and deleting presets moves the others
+    void selectPresetNamed(const juce::String& name, int index) {
+        if (juce::isPositiveAndBelow(index, static_cast<int>(presets_.size())) && juce::String(presets_[static_cast<size_t>(index)].name) == name) {
+            currentPresetIndex_ = index;
+            return;
+        }
+        for (size_t i = 0; i < presets_.size(); ++i)
+            if (juce::String(presets_[i].name) == name) { currentPresetIndex_ = static_cast<int>(i); return; }
+        selectPreset(index);
     }
 
     bool deletePreset(int index) {
@@ -162,10 +202,12 @@ public:
                 auto dir = getUserPresetsDirectory();
                 juce::String safeName = juce::File::createLegalFileName(presets_[index].name);
                 auto file = dir.getChildFile(safeName + ".json");
-                if (file.existsAsFile()) {
-                    file.deleteFile();
-                }
+                if (file.existsAsFile() && !file.moveToTrash()) return false;
+                const auto key = keyOf(presets_[index]);
+                favourites_.rename(key, {});
+                recent_.rename(key, {});
                 presets_.erase(presets_.begin() + index);
+                if (index < currentPresetIndex_) --currentPresetIndex_;
                 if (currentPresetIndex_ >= static_cast<int>(presets_.size())) {
                     currentPresetIndex_ = std::max(0, static_cast<int>(presets_.size()) - 1);
                 }
@@ -174,6 +216,26 @@ public:
             }
         }
         return false;
+    }
+
+    // A new name and category for one of your own presets. The star goes along
+    bool renamePreset(int index, const juce::String& newName, const juce::String& newCategory) {
+        if (!juce::isPositiveAndBelow(index, static_cast<int>(presets_.size())) || newName.trim().isEmpty()) return false;
+        auto& p = presets_[static_cast<size_t>(index)];
+        if (p.isFactory) return false;
+        const auto fileOf = [&](const juce::String& n) { return getUserPresetsDirectory().getChildFile(juce::File::createLegalFileName(n) + ".json"); };
+        const auto from = fileOf(juce::String(p.name)), to = fileOf(newName.trim());
+        if (to != from && to.existsAsFile()) return false; // that name is another preset's
+        auto renamed = p;
+        renamed.name = newName.trim().toStdString();
+        renamed.category = newCategory.trim().isEmpty() ? std::string("User") : newCategory.trim().toStdString();
+        if (!to.replaceWithText(juce::JSON::toString(serializePreset(renamed), true))) return false;
+        if (to != from) from.deleteFile();
+        favourites_.rename(keyOf(p), keyOf(renamed));
+        recent_.rename(keyOf(p), keyOf(renamed));
+        p = renamed;
+        rebuildCategories();
+        return true;
     }
 
     bool exportPresetToFile(const PresetData& preset, const juce::File& targetFile) {
@@ -462,9 +524,14 @@ public:
     }
 
 private:
+    std::vector<int> shownOrAll() const {
+        auto shown = getIndicesForCategory(group_);
+        return shown.empty() ? getIndicesForCategory(kEverything) : shown;
+    }
+
     void rebuildCategories() {
         categories_.clear();
-        categories_.push_back("All");
+        for (const char* group : { kEverything, kFavourites, kLastUsed, kOwn }) categories_.push_back(group);
         for (const auto& p : presets_) {
             if (std::find(categories_.begin(), categories_.end(), p.category) == categories_.end()) {
                 categories_.push_back(p.category);
@@ -475,6 +542,9 @@ private:
     std::vector<PresetData> presets_;
     int currentPresetIndex_{ 0 };
     std::vector<std::string> categories_;
+    std::string group_{ kEverything };
+    PresetKeys favourites_{ settingsFolder().getChildFile("favourites.txt") }, recent_{ settingsFolder().getChildFile("last used.txt") };
+    static juce::File settingsFolder() { return juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory).getChildFile("Mutadrums"); }
 };
 
 } // namespace Mutadrums

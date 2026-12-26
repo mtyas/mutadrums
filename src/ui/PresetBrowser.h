@@ -13,7 +13,7 @@
 namespace Mutadrums {
 
 // =====================================================================================
-//  Full-window preset browser: categories | presets, search, load / save / delete
+//  Full-window preset browser: groups and categories | presets, search, favourites, random, save / rename / delete
 // =====================================================================================
 class PresetBrowser : public juce::Component {
 public:
@@ -35,13 +35,17 @@ public:
         search_.setFont(Theme::font(14.0f));
         addAndMakeVisible(search_);
 
-        for (auto* b : { &load_, &close_, &del_, &saveBtn_ }) addAndMakeVisible(b);
-        load_.setColour(juce::TextButton::buttonColourId, Theme::accent.withAlpha(0.9f));
-        load_.setColour(juce::TextButton::textColourOffId, juce::Colour(0xff111111));
-        load_.onClick = [this] { loadSelected(); };
+        for (auto* b : { &random_, &close_, &del_, &rename_, &saveBtn_ }) addAndMakeVisible(b);
+        random_.setTooltip("Loads any preset of this group");
+        random_.onClick = [this] {
+            load(proc_.getPresetManager().randomIndex());
+            refreshPresets();
+        };
+        rename_.setTooltip("Gives the selected user preset the name and category written below");
+        rename_.onClick = [this] { renameSelected(); };
         close_.onClick = [this] { if (onClose) onClose(); };
         del_.onClick = [this] { deleteSelected(); };
-        del_.setTooltip("Delete the selected user preset (factory presets can't be deleted)");
+        del_.setTooltip("Moves the selected user preset to the bin (factory presets can't be deleted)");
 
         saveName_.setTextToShowWhenEmpty("Preset name", Theme::textFaint);
         saveCat_.setTextToShowWhenEmpty("Category", Theme::textFaint);
@@ -50,6 +54,7 @@ public:
         saveBtn_.setColour(juce::TextButton::textColourOffId, juce::Colour(0xff111111));
         saveBtn_.onClick = [this] { saveCurrent(); };
         saveName_.onReturnKey = [this] { saveCurrent(); };
+        saveName_.onTextChange = [this] { updateButtons(); };
     }
 
     std::function<void()> onClose;
@@ -60,7 +65,8 @@ public:
         refreshCategories();
         refreshPresets();
         saveName_.setText(proc_.getCurrentPresetName(), false);
-        if (saveCat_.isEmpty()) saveCat_.setText("User", false);
+        updateButtons();
+        if (saveCat_.isEmpty() || ownSelected()) saveCat_.setText(ownSelected() ? juce::String(proc_.getPresetManager().getCurrentPreset().category) : juce::String("User"), false);
         setVisible(true);
         toFront(true);
         if (focusSave) { saveName_.grabKeyboardFocus(); saveName_.selectAll(); }
@@ -112,9 +118,11 @@ public:
         categories_.setBounds(left);
         r.removeFromLeft(12);
         auto top = r.removeFromTop(30);
-        load_.setBounds(top.removeFromRight(90));
+        random_.setBounds(top.removeFromRight(80));
         top.removeFromRight(6);
-        del_.setBounds(top.removeFromRight(80));
+        del_.setBounds(top.removeFromRight(74));
+        top.removeFromRight(6);
+        rename_.setBounds(top.removeFromRight(80));
         top.removeFromRight(10);
         search_.setBounds(top);
         r.removeFromTop(8);
@@ -123,7 +131,7 @@ public:
 
     bool keyPressed(const juce::KeyPress& k) override {
         if (k == juce::KeyPress::escapeKey) { if (onClose) onClose(); return true; }
-        if (k == juce::KeyPress::returnKey && !saveName_.hasKeyboardFocus(false)) { loadSelected(); return true; }
+        if (k == juce::KeyPress::returnKey && !saveName_.hasKeyboardFocus(true)) { if (onClose) onClose(); return true; }
         return false;
     }
 
@@ -138,9 +146,16 @@ private:
             if (selected) { g.setColour(Theme::accent.withAlpha(0.18f)); g.fillRect(0, 0, w, h); }
             g.setColour(selected ? Theme::accent : Theme::text);
             g.setFont(Theme::font(13.5f, selected));
-            g.drawText(cats[static_cast<size_t>(row)], 12, 0, w - 16, h, juce::Justification::centredLeft);
+            g.drawText(cats[static_cast<size_t>(row)], 12, 0, w - 50, h, juce::Justification::centredLeft);
+            g.setColour(Theme::textFaint);
+            g.setFont(Theme::font(11.5f));
+            g.drawText(juce::String(owner.proc_.getPresetManager().getIndicesForCategory(cats[static_cast<size_t>(row)]).size()), w - 44, 0, 32, h, juce::Justification::centredRight);
         }
-        void selectedRowsChanged(int) override { owner.refreshPresets(); }
+        void selectedRowsChanged(int row) override {
+            auto& pm = owner.proc_.getPresetManager();
+            if (juce::isPositiveAndBelow(row, static_cast<int>(pm.getCategories().size()))) pm.setGroup(pm.getCategories()[static_cast<size_t>(row)]);
+            owner.refreshPresets();
+        }
         PresetBrowser& owner;
     };
 
@@ -155,27 +170,45 @@ private:
             if (selected) { g.setColour(Theme::accent.withAlpha(0.16f)); g.fillRect(0, 0, w, h); }
             g.setColour(Theme::outline.withAlpha(0.6f));
             g.drawHorizontalLine(h - 1, 0.0f, static_cast<float>(w));
-            if (current) { g.setColour(Theme::accent); g.fillEllipse(8.0f, h * 0.5f - 3.5f, 7.0f, 7.0f); }
-            g.setColour(Theme::text);
+            const bool starred = owner.proc_.getPresetManager().isFavourite(idx);
+            juce::Path star;
+            star.addStar({ kStarWidth * 0.5f, h * 0.5f }, 5, 3.2f, 7.0f);
+            g.setColour(starred ? Theme::accent : Theme::textFaint);
+            if (starred) g.fillPath(star); else g.strokePath(star, juce::PathStrokeType(1.0f));
+            g.setColour(current ? Theme::accent : Theme::text);
             g.setFont(Theme::font(14.0f, true));
-            g.drawText(pd.name, 24, 3, w - 140, h / 2, juce::Justification::bottomLeft);
+            g.drawText(pd.name, kStarWidth, 3, w - 146 - kStarWidth, h / 2, juce::Justification::bottomLeft);
             g.setColour(Theme::textDim);
             g.setFont(Theme::font(11.5f));
-            g.drawText(pd.description, 24, h / 2 + 1, w - 140, h / 2 - 4, juce::Justification::topLeft);
+            g.drawText(pd.description, kStarWidth, h / 2 + 1, w - 146 - kStarWidth, h / 2 - 4, juce::Justification::topLeft);
             g.setColour(pd.isFactory ? Theme::textFaint : Theme::ok);
             g.setFont(Theme::font(11.0f, true));
             g.drawText(juce::String(pd.category).toUpperCase() + (pd.isFactory ? "" : "  -  USER"), w - 140, 0, 128, h,
                        juce::Justification::centredRight);
         }
-        void selectedRowsChanged(int) override { owner.repaint(); }
-        void listBoxItemDoubleClicked(int, const juce::MouseEvent&) override { owner.loadSelected(); }
-        void returnKeyPressed(int) override { owner.loadSelected(); }
+        // A click or the arrow keys load; the star only marks
+        void selectedRowsChanged(int) override {
+            if (!owner.filling_ && !owner.starClicked()) owner.load(owner.selectedPresetIndex());
+            owner.updateButtons();
+            owner.repaint();
+        }
+        void listBoxItemClicked(int row, const juce::MouseEvent& e) override {
+            if (e.x >= kStarWidth || row < 0 || row >= static_cast<int>(owner.filtered_.size())) return;
+            owner.proc_.getPresetManager().toggleFavourite(owner.filtered_[static_cast<size_t>(row)]);
+            const auto top = owner.presets_.getViewport()->getViewPosition();
+            owner.refreshPresets();
+            owner.presets_.getViewport()->setViewPosition(top);
+        }
+        void listBoxItemDoubleClicked(int, const juce::MouseEvent& e) override { if (e.x >= kStarWidth && owner.onClose) owner.onClose(); }
+        void returnKeyPressed(int) override { if (owner.onClose) owner.onClose(); }
         PresetBrowser& owner;
     };
 
     void refreshCategories() {
         categories_.updateContent();
-        if (categories_.getSelectedRow() < 0) categories_.selectRow(0);
+        const auto& cats = proc_.getPresetManager().getCategories();
+        const auto at = std::find(cats.begin(), cats.end(), proc_.getPresetManager().getGroup());
+        categories_.selectRow(at == cats.end() ? 0 : static_cast<int>(at - cats.begin()));
         categories_.repaint();
     }
 
@@ -185,12 +218,16 @@ private:
         const int c = categories_.getSelectedRow();
         const std::string cat = (c >= 0 && c < static_cast<int>(cats.size())) ? cats[static_cast<size_t>(c)] : "All";
         filtered_ = pm.getIndicesForCategory(cat, search_.getText());
+        const juce::ScopedValueSetter<bool> quiet(filling_, true);
         presets_.updateContent();
+        presets_.deselectAllRows();
         // select the current preset if visible
         const int cur = pm.getCurrentPresetIndex();
         for (size_t i = 0; i < filtered_.size(); ++i)
             if (filtered_[i] == cur) { presets_.selectRow(static_cast<int>(i)); break; }
         presets_.repaint();
+        categories_.repaint();
+        updateButtons();
         repaint();
     }
 
@@ -199,20 +236,52 @@ private:
         return (row >= 0 && row < static_cast<int>(filtered_.size())) ? filtered_[static_cast<size_t>(row)] : -1;
     }
 
-    void loadSelected() {
-        const int idx = selectedPresetIndex();
-        if (idx < 0) return;
+    void load(int idx) {
+        auto& pm = proc_.getPresetManager();
+        if (idx < 0 || (idx == pm.getCurrentPresetIndex() && proc_.getCurrentPresetName() == juce::String(pm.getCurrentPreset().name))) return;
         proc_.loadPreset(idx);
+        if (pm.getGroup() != PresetManager::kLastUsed) pm.noteUsed(idx);
+        saveName_.setText(proc_.getCurrentPresetName(), false);
+        saveCat_.setText(ownSelected() ? juce::String(pm.getCurrentPreset().category) : juce::String("User"), false);
         if (onLoaded) onLoaded();
         presets_.repaint();
+        categories_.repaint();
+    }
+
+    bool starClicked() const {
+        const auto& mouse = juce::Desktop::getInstance().getMainMouseSource();
+        if (!juce::ModifierKeys::currentModifiers.isAnyMouseButtonDown()) return false;
+        const auto x = presets_.getLocalPoint(nullptr, mouse.getScreenPosition()).x;
+        return x >= 0.0f && x < static_cast<float>(kStarWidth);
+    }
+
+    bool ownSelected() const {
+        const int idx = selectedPresetIndex();
+        return idx >= 0 && !proc_.getPresetManager().getAllPresets()[static_cast<size_t>(idx)].isFactory;
+    }
+
+    void updateButtons() {
+        del_.setEnabled(ownSelected());
+        rename_.setEnabled(ownSelected());
+        saveBtn_.setButtonText(proc_.getPresetManager().ownPresetExists(saveName_.getText()) && saveName_.getText().isNotEmpty() ? "Replace" : "Save");
+    }
+
+    void renameSelected() {
+        if (!ownSelected()) return;
+        if (proc_.getPresetManager().renamePreset(selectedPresetIndex(), saveName_.getText(), saveCat_.getText())) {
+            proc_.setCurrentPresetName(saveName_.getText().trim());
+            if (onLoaded) onLoaded();
+        } else {
+            juce::NativeMessageBox::showAsync(juce::MessageBoxOptions().withIconType(juce::MessageBoxIconType::WarningIcon).withTitle("Not renamed")
+                                                  .withMessage("Write a new name below the list first, one that no other preset has.").withButton("OK").withAssociatedComponent(this), nullptr);
+        }
+        refreshCategories();
+        refreshPresets();
     }
 
     void deleteSelected() {
-        const int idx = selectedPresetIndex();
-        if (idx < 0) return;
-        auto& pm = proc_.getPresetManager();
-        if (pm.getAllPresets()[static_cast<size_t>(idx)].isFactory) return;
-        pm.deletePreset(idx);
+        if (!ownSelected()) return;
+        proc_.getPresetManager().deletePreset(selectedPresetIndex());
         refreshCategories();
         refreshPresets();
     }
@@ -239,8 +308,10 @@ private:
     PresetModel presetModel_;
     juce::ListBox categories_, presets_;
     juce::TextEditor search_, saveName_, saveCat_;
-    juce::TextButton load_{ "Load" }, close_{ "Close" }, del_{ "Delete" }, saveBtn_{ "Save" };
+    juce::TextButton random_{ "Random" }, close_{ "Close" }, del_{ "Delete" }, rename_{ "Rename" }, saveBtn_{ "Save" };
     std::vector<int> filtered_;
+    bool filling_{ false }; // the list is being filled: a new selection loads nothing
+    static constexpr int kStarWidth = 30;
     juce::Rectangle<int> box_, catLabel_, saveLabel_, descArea_;
 };
 
