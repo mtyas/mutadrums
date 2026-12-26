@@ -11,9 +11,11 @@ Mutadrums ships with the **Init Kit** and more than 30 factory kits in the Techn
 
 ## Browsing and saving
 
-- **◀ / ▶** in the header step through all presets.
-- Click the **preset name** to open the browser: pick a category, type to search, and double-click or press **Load**.
-- **Save** stores the current sound. Give it a name and a category (default *User*). Saving with the name of an existing user preset in the same category replaces it.
+- Click the **preset name** to open the browser: pick a group on the left or type to search. Click a preset to load it, or go through the list with the arrow keys; a double-click or Return also closes the browser.
+- The groups are all presets, your **Favourites** (click a preset's star), the ones you **last used**, **your presets**, and every category.
+- **◀ / ▶** in the header and **Random** stay within the chosen group.
+- **Rename** gives the selected preset of yours the name and category written at the bottom. **Delete** moves it to the bin.
+- **Save** stores the current sound. Give it a name and a category (default *User*). If you already have a preset with that name, the button says **Replace**.
 - Loading a preset can be undone with **Undo**.
 
 ## Where user presets live

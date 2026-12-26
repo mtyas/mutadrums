@@ -1033,7 +1033,7 @@ void MutadrumsAudioProcessor::setStateInformation(const void* data, int sizeInBy
         if (xml->hasTagName(apvts_.state.getType())) {
             auto tree = juce::ValueTree::fromXml(*xml);
             currentPresetName_ = tree.getProperty("presetName", "Init").toString();
-            presetManager_.selectPreset(static_cast<int>(tree.getProperty("presetIndex", 0)));
+            presetManager_.selectPresetNamed(currentPresetName_, static_cast<int>(tree.getProperty("presetIndex", 0)));
             selectedVoice.store(juce::jlimit(0, kVoices - 1, static_cast<int>(tree.getProperty("selectedVoice", 0))));
             editorWidth.store(juce::jlimit(930, 2480, static_cast<int>(tree.getProperty("editorWidth", editorWidth.load()))));
             for (int i = 0; i < StepPatterns::kPatterns; ++i)

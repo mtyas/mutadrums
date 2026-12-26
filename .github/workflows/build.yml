@@ -133,3 +133,7 @@ jobs:
         with:
           files: Mutadrums-${{ github.ref_name }}-${{ matrix.slug }}.zip
           generate_release_notes: true
+          body: |
+            - **Preset browser**: favourites, last used and your own presets have groups. A click loads; there is Random and rename, and a deleted preset goes to the bin. The arrows stay within the chosen group.
+            - Projects find their preset by its name, so saving or deleting others no longer changes which one is shown.
+            - Undo straight after a change takes back that change.

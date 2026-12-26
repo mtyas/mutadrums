@@ -42,8 +42,8 @@ The window is resizable from its bottom-right corner, and the whole layout scale
 
 | Control | What it does |
 |---|---|
-| **◀ / ▶** | Previous / next preset |
-| **Preset name** | Opens the preset browser (categories, search, load, delete) |
+| **◀ / ▶** | Previous / next preset of the group chosen in the browser |
+| **Preset name** | Opens the preset browser (categories, favourites, last used, search, random, rename, delete) |
 | **Save** | Saves the current sound as a user preset |
 | **Undo / Redo** | Undo or redo any change, including preset loads |
 | **About** | Built-in guide, credits and licence |

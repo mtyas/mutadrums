@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.3.0
+
+- **Preset browser.** Favourites, last used and your own presets have groups; a click loads; Random; rename; a deleted preset goes to the bin. The arrows stay within the chosen group.
+- Projects find their preset by its name, so saving or deleting others no longer changes which one is shown.
+- Undo straight after a change takes back that change.
+
 ## 2.2.0
 
 - **Step page.** Four patterns (A to D) of eight lanes. Each lane has its own length of up to 64 steps, and each step has its own level, ratchet, chance and delay. Edits can be undone and are saved with the project.

@@ -435,6 +435,43 @@ static void testEditor() {
     e.reset(); // before its plugin, which is destroyed first here because it was made last
 }
 
+static void testPresetBrowser() {
+    using PM = PresetManager;
+    Rig r;
+    auto& pm = r.p.getPresetManager();
+    const auto save = [&](const char* name, const char* category) { auto d = r.p.captureState(); d.name = name; d.category = category; return pm.saveUserPreset(d); };
+    const auto current = [&] { return pm.getCurrentPresetIndex(); };
+    check(save("Test Kit", "Test Shelf") && pm.getIndicesForCategory(PM::kOwn).size() == 1 && pm.getIndicesForCategory(PM::kLastUsed).front() == current(), "Own presets have a group and are among the last used");
+    pm.toggleFavourite(current());
+    check(pm.renamePreset(current(), "Test Kit Two", "Other Shelf") && pm.isFavourite(current()) && pm.getIndicesForCategory("Test Shelf").empty()
+              && pm.getIndicesForCategory("Other Shelf").size() == 1, "A renamed preset keeps its star");
+    save("Test Kit", "Test Shelf");
+    check(!pm.renamePreset(current(), "Test Kit Two", ""), "It can't take another preset's name");
+    save("Test Kit", "Third Shelf");
+    check(pm.getIndicesForCategory(PM::kOwn).size() == 2, "Saved again under another category, it's still one preset");
+    juce::MemoryBlock project;
+    r.p.loadPreset(current());
+    r.p.getStateInformation(project);
+
+    const auto category = pm.getAllPresets()[3].category;
+    const auto inside = pm.getIndicesForCategory(category);
+    pm.setGroup(category);
+    r.p.loadPreset(inside.front());
+    bool within = inside.size() > 1;
+    for (size_t i = 1; i <= inside.size(); ++i) { r.p.loadPreset(pm.stepIndex(1)); within = within && current() == inside[i % inside.size()]; }
+    within = within && pm.stepIndex(-1) == inside.back();
+    for (int i = 0; i < 20; ++i) { const int next = pm.randomIndex(); within = within && next != current() && pm.getAllPresets()[static_cast<size_t>(next)].category == category; r.p.loadPreset(next); }
+    check(within, "The arrows and Random stay within the group");
+
+    // The first of the two goes: a project still finds the second one, by its name
+    for (int i = 0; i < static_cast<int>(pm.getAllPresets().size()); ++i)
+        if (pm.getAllPresets()[static_cast<size_t>(i)].name == "Test Kit Two") { check(pm.deletePreset(i), "A preset of your own can be deleted"); break; }
+    Rig s;
+    s.p.setStateInformation(project.getData(), static_cast<int>(project.getSize()));
+    check(s.p.getPresetManager().getCurrentPreset().name == "Test Kit", "A project finds its preset by name");
+    check(pm.deletePreset(pm.getIndicesForCategory(PM::kOwn).front()) && pm.getIndicesForCategory(PM::kOwn).empty() && pm.getIndicesForCategory(PM::kFavourites).empty(), "Deleted presets leave nothing behind");
+}
+
 int main() {
     const juce::ScopedJuceInitialiser_GUI init;
     testPatternText();
@@ -450,6 +487,7 @@ int main() {
     testOldProject();
     testTypedValues();
     testEditor();
+    testPresetBrowser();
     check(testUndoStraightAfterChange<MutadrumsAudioProcessor>() == 0, "Undo takes back the change just made");
     std::cout << passed << " passed, " << failed << " failed" << std::endl;
     return failed == 0 ? 0 : 1;

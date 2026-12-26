@@ -138,10 +138,10 @@ public:
 private:
     void step(int dir) {
         auto& pm = proc_.getPresetManager();
-        const int n = static_cast<int>(pm.getAllPresets().size());
-        if (n == 0) return;
-        const int idx = (pm.getCurrentPresetIndex() + dir + n) % n;
+        const int idx = pm.stepIndex(dir); // within the group chosen in the browser
+        if (idx < 0) return;
         proc_.loadPreset(idx);
+        if (pm.getGroup() != PresetManager::kLastUsed) pm.noteUsed(idx); // stepping through those leaves their order alone
         if (onPresetChanged) onPresetChanged();
     }
 
